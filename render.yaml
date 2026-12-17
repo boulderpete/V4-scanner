@@ -1,0 +1,22 @@
+databases:
+  - name: rundenlauf-db
+    databaseName: rundenlauf
+    user: rundenlauf_user
+    plan: free
+
+services:
+  - type: web
+    name: rundenlauf-live-tracker
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TZ
+        value: Europe/Berlin
+      - key: DATABASE_URL
+        fromDatabase:
+          name: rundenlauf-db
+          property: connectionString

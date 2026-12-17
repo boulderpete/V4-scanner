@@ -1,0 +1,2423 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rundenlauf Live-Tracker • QR-Scanner</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    @keyframes popIn {
+      0% { opacity: 0; transform: scale(0.94); }
+      100% { opacity: 1; transform: scale(1); }
+    }
+    .animate-pop { animation: popIn 0.16s ease-out forwards; }
+    @keyframes scanLine {
+      0% { top: 10%; opacity: 0.4; }
+      50% { top: 86%; opacity: 1; }
+      100% { top: 10%; opacity: 0.4; }
+    }
+    .scan-laser {
+      position: absolute;
+      left: 8%;
+      right: 8%;
+      height: 3px;
+      border-radius: 9999px;
+      background: linear-gradient(90deg, transparent, #10b981, #34d399, #10b981, transparent);
+      box-shadow: 0 0 12px #10b981;
+      animation: scanLine 2.4s ease-in-out infinite;
+    }
+    .scanner-trap {
+      position: fixed;
+      top: 6px;
+      left: 6px;
+      width: 2px;
+      height: 2px;
+      opacity: 0.01;
+      border: 0;
+      padding: 0;
+      margin: 0;
+      outline: none;
+      background: transparent;
+      color: transparent;
+      caret-color: transparent;
+      z-index: 5;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen flex flex-col select-none">
+
+  <!-- TOP HEADER -->
+  <header class="bg-slate-900 text-white shadow-lg sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- Left: Title & Live Status -->
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-400 font-bold text-lg">
+          📷
+        </div>
+        <div>
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <h1 id="hdr-title" class="font-bold text-lg sm:text-xl tracking-tight">Rundenlauf Live-Tracker</h1>
+            <span id="conn-badge" class="inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
+              <span id="conn-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+              <span id="conn-text">Verbinde...</span>
+            </span>
+          </div>
+          <div class="flex items-center gap-2 text-xs text-slate-300 mt-0.5">
+            <span id="hdr-clock" class="font-mono font-semibold text-sm text-white">--:--:--</span>
+            <span>Uhr</span>
+            <span>•</span>
+            <span id="hdr-phase-badge" class="font-medium text-amber-300">Wird geladen...</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Navigation & PIN/Logout -->
+      <div class="flex items-center gap-2 flex-wrap">
+        <button id="nav-log" onclick="switchView('log')" class="px-3.5 py-2 rounded-lg text-sm font-semibold bg-emerald-600 text-white shadow-sm">
+          VP QR-Scanner
+        </button>
+        <button id="nav-board" onclick="switchView('board')" class="px-3.5 py-2 rounded-lg text-sm font-semibold bg-slate-800 text-slate-200 hover:bg-slate-700">
+          Rangliste
+        </button>
+        <a id="nav-mobile-link" href="/mobil" class="px-3.5 py-2 rounded-lg text-sm font-semibold bg-slate-800 text-emerald-300 hover:bg-slate-700">
+          📱 Teilnehmer QR-Login
+        </a>
+
+        <!-- Shown only when Admin is unlocked on this device -->
+        <button id="nav-admin" onclick="switchView('admin')" class="hidden px-3.5 py-2 rounded-lg text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-500">
+          Verwaltung
+        </button>
+        <button id="btn-logout-top" onclick="logoutAdmin()" class="hidden px-3.5 py-2 rounded-lg text-sm font-bold bg-rose-600 hover:bg-rose-500 text-white shadow-sm">
+          Abmelden (Sperren)
+        </button>
+
+        <!-- Small Lock Icon when locked -->
+        <button id="btn-unlock-top" onclick="openPinModal()" title="Verwaltung entsperren (PIN)" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white border border-slate-700">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- STATUS BANNER -->
+  <div id="race-banner" class="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-center text-sm font-medium">
+    Lade Rennstatus...
+  </div>
+
+  <!-- MAIN CONTENT -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-6">
+
+    <!-- ==================== VIEW 1: VP QR-SCANNER STATION (KEIN MANUELLES TASTENDRUCK-LOGGING) ==================== -->
+    <section id="view-log" class="space-y-6">
+
+      <!-- Notice shown if vpMode === 'locked' and this device is NOT an authorized VP station -->
+      <div id="vp-locked-notice" class="hidden bg-indigo-50 border-2 border-indigo-200 rounded-3xl p-8 text-center space-y-4 max-w-2xl mx-auto">
+        <div class="text-4xl">📱</div>
+        <h2 class="text-xl font-extrabold text-indigo-950">VP-Scanner ist nur am offiziellen Verpflegungspunkt freigeschaltet</h2>
+        <p class="text-sm text-indigo-800">
+          Du kannst deinen persönlichen QR-Code nutzen, um dich auf deinem Smartphone einzuloggen und dort deine eigene Runde zu buchen.
+        </p>
+        <div class="pt-2 flex justify-center gap-3 flex-wrap">
+          <a href="/mobil" class="px-6 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow">
+            📱 Mit meinem QR-Code einloggen (/mobil)
+          </a>
+          <button onclick="switchView('board')" class="px-6 py-3 rounded-2xl bg-white hover:bg-slate-50 text-slate-800 font-bold text-sm border border-slate-300">
+            Live-Rangliste ansehen
+          </button>
+        </div>
+      </div>
+
+      <!-- ACTIVE VP QR SCANNER TERMINAL -->
+      <div id="vp-active-area" onclick="handleVpAreaClick(event)" class="max-w-4xl mx-auto space-y-5">
+
+        <!-- Invisible Permanent Hardware-Scanner Input Receiver (prevents browser focus loss & captures all USB HID / Alt+Numpad / Unicode scanners) -->
+        <input
+          id="qr-scanner-trap"
+          type="text"
+          inputmode="none"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="off"
+          spellcheck="false"
+          tabindex="0"
+          aria-label="USB QR-Scanner Empfänger"
+          class="scanner-trap"
+        />
+
+        <!-- Gentle One-Click Activation Bar ONLY when another OS window/program is in the foreground -->
+        <button
+          id="focus-warning"
+          type="button"
+          onclick="activateScannerFocus(event)"
+          class="hidden w-full text-left bg-indigo-600 hover:bg-indigo-500 text-white rounded-2xl p-4 shadow-md flex items-center justify-between gap-3 cursor-pointer transition-colors"
+        >
+          <div class="flex items-center gap-3">
+            <span class="text-2xl">🎯</span>
+            <div>
+              <div class="font-extrabold text-sm sm:text-base">Hier einmal antippen, um den USB-Scanner in den Vordergrund zu holen</div>
+              <div class="text-xs text-indigo-100">Ein anderes Fenster oder die Adressleiste war aktiv – ein Klick hier aktiviert sofort den USB-Empfang.</div>
+            </div>
+          </div>
+          <span class="px-3.5 py-1.5 rounded-xl bg-white text-indigo-900 text-xs font-extrabold shrink-0">Jetzt aktivieren</span>
+        </button>
+
+        <!-- Scanner Status Toolbar -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3 cursor-pointer" onclick="activateScannerFocus(event)">
+            <span id="hid-status-dot" class="w-3.5 h-3.5 rounded-full bg-emerald-500 animate-pulse"></span>
+            <div>
+              <div id="hid-status-title" class="text-sm font-extrabold text-slate-900">USB-QR-Scanner aktiv &amp; empfangsbereit</div>
+              <div id="hid-status-sub" class="text-xs text-slate-500">Nur QR-Scan-Erfassung • Manuelles Loggen per Tastendruck ist deaktiviert</div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 flex-wrap">
+            <button
+              id="btn-toggle-sound"
+              type="button"
+              onclick="toggleSound()"
+              class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
+            >
+              🔊 Signalton an
+            </button>
+            <button
+              id="btn-usb-serial"
+              type="button"
+              onclick="connectUsbSerialScanner()"
+              title="Nur falls dein USB-Scanner im seriellen COM-Modus statt Tastatur-Modus (HID) läuft"
+              class="hidden px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-bold"
+            >
+              🔌 USB-COM Modus
+            </button>
+            <button
+              id="btn-toggle-vp-cam"
+              type="button"
+              onclick="toggleVpCamera()"
+              class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+            >
+              📷 Kamera-Scanner starten
+            </button>
+          </div>
+        </div>
+
+        <!-- Optional Camera QR Scanner Feed (for Webcam / Tablet at VP) -->
+        <div id="vp-camera-box" class="hidden bg-slate-950 rounded-3xl overflow-hidden shadow-lg border-2 border-emerald-500/50 relative max-w-md mx-auto">
+          <video id="vp-video" playsinline muted class="w-full h-64 object-cover"></video>
+          <canvas id="vp-canvas" class="hidden"></canvas>
+          <div class="scan-laser"></div>
+          <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/90 to-transparent px-4 py-2.5 flex items-center justify-between text-xs text-white">
+            <span class="font-semibold text-emerald-300">📷 Optischer QR-Scanner aktiv</span>
+            <button type="button" onclick="stopVpCamera()" class="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 font-bold">
+              Schließen
+            </button>
+          </div>
+        </div>
+
+        <!-- GIANT SCAN FEEDBACK TERMINAL -->
+        <div id="scan-display-card" class="bg-white rounded-3xl shadow-md border-2 border-slate-200 p-8 sm:p-12 text-center transition-all min-h-[300px] flex flex-col items-center justify-center">
+          <!-- Dynamically updated on idle / scan success / cooldown / error -->
+        </div>
+
+        <!-- READ-ONLY RECENT SCANS TICKER (Zero buttons!) -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500">Zuletzt erfasste Runden (Live-Kontrolle)</h3>
+            <span id="vp-total-counter" class="text-xs font-bold text-slate-500">0 Runden gesamt</span>
+          </div>
+          <div id="vp-recent-list" class="divide-y divide-slate-100 text-sm">
+            <!-- Populated dynamically (strictly read-only) -->
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: ÖFFENTLICHE RANGLISTE ==================== -->
+    <section id="view-board" class="hidden space-y-5">
+      <!-- KPI Cards -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+          <div class="text-xs font-semibold uppercase text-slate-500">Gemeldete Läufer</div>
+          <div id="kpi-runners" class="text-2xl font-extrabold text-slate-900 mt-1">0</div>
+        </div>
+        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+          <div class="text-xs font-semibold uppercase text-slate-500">Runden Gesamt</div>
+          <div id="kpi-laps" class="text-2xl font-extrabold text-emerald-600 mt-1">0</div>
+        </div>
+        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+          <div class="text-xs font-semibold uppercase text-slate-500">Kilometer Gesamt</div>
+          <div id="kpi-km" class="text-2xl font-extrabold text-indigo-600 mt-1">0,0 km</div>
+        </div>
+        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+          <div class="text-xs font-semibold uppercase text-slate-500">Rundenlänge</div>
+          <div id="kpi-laplen" class="text-2xl font-extrabold text-slate-800 mt-1">1,0 km</div>
+        </div>
+      </div>
+
+      <!-- Search & Live Table -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden select-text">
+        <div class="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900">Live-Rangliste</h2>
+            <p class="text-xs text-slate-500">Aktualisiert sich automatisch auf allen verbundenen Rechnern &amp; Smartphones</p>
+          </div>
+          <input
+            id="board-search"
+            type="text"
+            placeholder="Läufer in Rangliste filtern..."
+            oninput="renderLeaderboard()"
+            class="px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:border-indigo-500 outline-none w-full sm:w-64"
+          />
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 text-slate-600 text-xs uppercase tracking-wider border-b border-slate-200">
+                <th class="py-3 px-4 font-bold">Platz</th>
+                <th class="py-3 px-4 font-bold">Startnr.</th>
+                <th class="py-3 px-4 font-bold">Name</th>
+                <th class="py-3 px-4 font-bold text-right">Runden</th>
+                <th class="py-3 px-4 font-bold text-right">Distanz</th>
+                <th class="py-3 px-4 font-bold text-right">Letzte Runde</th>
+                <th class="py-3 px-4 font-bold text-right">Ø Rundenzeit</th>
+              </tr>
+            </thead>
+            <tbody id="leaderboard-body" class="divide-y divide-slate-100 text-sm">
+              <!-- Populated dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: VERWALTUNG (PIN-GESCHÜTZT) ==================== -->
+    <section id="view-admin" class="hidden space-y-6 select-text">
+
+      <!-- Prominent Logout Alert for VP Computer -->
+      <div class="bg-rose-50 border-2 border-rose-300 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div>
+          <h2 class="text-base font-bold text-rose-950">🔓 Verwaltung auf diesem Rechner geöffnet</h2>
+          <p class="text-xs text-rose-800 mt-0.5">
+            Melde dich vor Rennbeginn am VP-Rechner ab, damit Teilnehmer dort ausschließlich die QR-Scanner-Ansicht sehen.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <label class="inline-flex items-center gap-2 text-xs font-semibold text-rose-900 bg-white px-3 py-2 rounded-xl border border-rose-200 cursor-pointer">
+            <input type="checkbox" id="chk-kiosk-only" onchange="toggleKioskOnly(this.checked)" class="rounded text-rose-600" />
+            Nur QR-Scanner-Ansicht auf diesem VP-Rechner zeigen
+          </label>
+          <button onclick="logoutAdmin()" class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow">
+            Jetzt abmelden &amp; sperren
+          </button>
+        </div>
+      </div>
+
+      <!-- 1. QR-STARTKARTEN, EXCEL EXPORT & BACKUP -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <h3 class="text-lg font-bold text-slate-900">QR-Startkarten, Ergebnisse &amp; Excel-Export</h3>
+            <p class="text-xs text-slate-500 mt-0.5">
+              Ein einziger QR-Code pro Läufer: <strong>1. Am VP scannen = Runde loggen</strong> • <strong>2. Am Handy scannen = Persönlicher Login</strong>.
+            </p>
+          </div>
+          <div class="flex flex-wrap gap-2.5">
+            <button onclick="printAllQrCards()" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-sm flex items-center gap-2">
+              <span>🖨</span> Alle QR-Startkarten drucken
+            </button>
+            <button onclick="exportExcel()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-sm flex items-center gap-2">
+              <span>📊</span> Excel (.xlsx) herunterladen
+            </button>
+            <button onclick="downloadJsonBackup()" class="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs">
+              JSON-Backup
+            </button>
+            <label class="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs cursor-pointer flex items-center">
+              Backup laden
+              <input type="file" accept=".json" class="hidden" onchange="importJsonBackup(event)" />
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- 1b. USB-SCANNER LIVE-DIAGNOSE & TEST (OHNE RUNDENBUCHUNG) -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-bold text-slate-900">🔌 USB-Scanner Funktionstest (ohne Rundenbuchung)</h3>
+            <p class="text-xs text-slate-500">Klicke in das Testfeld und scanne eine gedruckte oder auf dem Handy geöffnete QR-Startkarte, um deinen USB-Scanner vorab zu prüfen.</p>
+          </div>
+          <button type="button" onclick="focusAdminScannerTest()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shrink-0">
+            🎯 Testfeld aktivieren &amp; scannen
+          </button>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
+          <input
+            id="admin-scanner-test-input"
+            type="text"
+            placeholder="Hier klicken und Test-QR-Code mit dem USB-Scanner scannen..."
+            autocomplete="off"
+            class="w-full px-3.5 py-2.5 rounded-xl border-2 border-indigo-200 focus:border-indigo-600 outline-none text-xs font-mono bg-slate-50 focus:bg-white"
+          />
+          <div id="admin-scanner-test-result" class="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 min-h-[40px] flex items-center">
+            Noch kein Test-Scan durchgeführt.
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. LÄUFER ANMELDEN (VOR 08:00 UHR & NACHMELDUNGEN) -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- Single Runner -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+          <div>
+            <h3 class="text-base font-bold text-slate-900">Einzelnen Läufer anmelden</h3>
+            <p class="text-xs text-slate-500">Erzeugt sofort den persönlichen QR-Code für VP-Scanner &amp; Smartphone-Login.</p>
+          </div>
+          <form onsubmit="addSingleRunner(event)" class="space-y-3">
+            <div class="grid grid-cols-3 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Startnr. (optional)</label>
+                <input id="inp-bib" type="text" placeholder="z.B. 101" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+              </div>
+              <div class="col-span-2">
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Vor- und Nachname *</label>
+                <input id="inp-name" type="text" required placeholder="z.B. Anna Beispiel" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Verein / Klasse (optional)</label>
+              <input id="inp-cat" type="text" placeholder="z.B. Lauftreff Nord / W35" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+            </div>
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">
+              + Läufer hinzufügen &amp; QR erzeugen
+            </button>
+          </form>
+        </div>
+
+        <!-- Bulk Import -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+          <div>
+            <h3 class="text-base font-bold text-slate-900">Massen-Anmeldung (Liste einfügen)</h3>
+            <p class="text-xs text-slate-500">Ein Läufer pro Zeile. Format: <code class="bg-slate-100 px-1 rounded">Name</code> oder <code class="bg-slate-100 px-1 rounded">Startnr;Name;Verein</code></p>
+          </div>
+          <textarea
+            id="inp-bulk"
+            rows="4"
+            placeholder="101;Max Mustermann;TV Musterstadt&#10;102;Julia Meyer&#10;Lukas Schmidt"
+            class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+          ></textarea>
+          <button onclick="addBulkRunners()" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm">
+            Liste importieren &amp; QR-Codes erstellen
+          </button>
+        </div>
+      </div>
+
+      <!-- 3. ZEITAUTOMATIK, SCANNER & HANDY-EINSTELLUNGEN -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-bold text-slate-900">Zeitautomatik, VP-Scanner &amp; Handy-Einstellungen</h3>
+            <p class="text-xs text-slate-500">Standard: Anmeldung vor 08:00 Uhr • Automatischer Start 08:01 Uhr • Automatischer Stopp 16:16 Uhr</p>
+          </div>
+          <span id="db-type-label" class="text-xs font-mono px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600">DB: --</span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Betriebsmodus</label>
+            <select id="set-mode" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold">
+              <option value="auto">Automatik (08:01 – 16:16 Uhr)</option>
+              <option value="open">Testmodus (Sofort freigeschaltet)</option>
+              <option value="closed">Manuell gesperrt / Beendet</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Veranstaltungsname</label>
+            <input id="set-event" type="text" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Startzeit (Freigabe)</label>
+            <input id="set-start" type="time" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Stoppzeit (Rennende)</label>
+            <input id="set-end" type="time" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Anmeldeschluss-Hinweis</label>
+            <input id="set-reg" type="time" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Rundenlänge (km)</label>
+            <input id="set-km" type="number" step="0.01" min="0.05" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Doppel-Scan-Sperre (Sek.)</label>
+            <input id="set-cooldown" type="number" step="1" min="3" max="3600" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Neue Admin-PIN (leer = unverändert)</label>
+            <input id="set-newpin" type="password" placeholder="Standard: 1234" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Handy-Eigenlogging nach QR-Login</label>
+            <select id="set-mobile" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold">
+              <option value="true">Aktiviert (VP-Scan + eigenes Handy)</option>
+              <option value="false">Deaktiviert (Runden nur am VP-Scanner)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Kamera-Option am VP-Bildschirm</label>
+            <select id="set-vpcam" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold">
+              <option value="true">Button „Kamera-Scanner“ anzeigen</option>
+              <option value="false">Ausblenden (nur USB-/Funk-Hardware-Scanner)</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">VP-Scanner Stationsschutz</label>
+            <select id="set-vpmode" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold">
+              <option value="open">Offen – VP-Scanner sofort auf dem VP-Rechner nutzbar (Standard)</option>
+              <option value="locked">Geschützt – VP-Scanner nur auf autorisiertem VP-Rechner aktiv</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="authorizeThisVpComputer()" class="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-semibold text-xs border border-indigo-200">
+              🖥 Diesen Rechner als VP-Scanner-Station autorisieren
+            </button>
+            <span id="vp-auth-status" class="text-xs font-semibold text-slate-500"></span>
+          </div>
+          <button onclick="saveSettings()" class="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">
+            Einstellungen speichern
+          </button>
+        </div>
+      </div>
+
+      <!-- 4. LIVE-STORNO-FEED & LÄUFER-VERWALTUNG INKL. QR-CODES -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- Recent Laps Feed -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 flex flex-col">
+          <h3 class="text-base font-bold text-slate-900">Letzte Rundenbuchungen</h3>
+          <p class="text-xs text-slate-500 mb-3">Live-Protokoll (VP-QR-Scanner &amp; Teilnehmer-Handys)</p>
+          <div id="admin-recent-laps" class="space-y-2 max-h-96 overflow-y-auto flex-1">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+
+        <!-- Registered Runners Management -->
+        <div class="lg:col-span-2 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-base font-bold text-slate-900">Gemeldete Läufer, QR-Codes &amp; Admin-Korrektur</h3>
+              <p class="text-xs text-slate-500">Über „📱 QR-Code“ kannst du den Code einzeln anzeigen, drucken oder als Link teilen.</p>
+            </div>
+            <div class="flex gap-2">
+              <button onclick="resetAllLaps()" class="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-semibold text-xs">
+                Alle Runden auf 0
+              </button>
+              <button onclick="resetEverything()" class="px-3 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-semibold text-xs">
+                Alles löschen
+              </button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto max-h-96 overflow-y-auto border border-slate-100 rounded-xl">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-slate-50 text-xs uppercase text-slate-600 sticky top-0">
+                <tr>
+                  <th class="py-2.5 px-3">Nr.</th>
+                  <th class="py-2.5 px-3">Name</th>
+                  <th class="py-2.5 px-3 text-center">Runden</th>
+                  <th class="py-2.5 px-3 text-right">QR-Code / Admin-Korrektur</th>
+                </tr>
+              </thead>
+              <tbody id="admin-runners-body" class="divide-y divide-slate-100">
+                <!-- Populated dynamically -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- PIN MODAL -->
+  <div id="pin-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 space-y-4 animate-pop">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-bold text-slate-900">Verwaltung entsperren</h3>
+        <button onclick="closePinModal()" class="text-slate-400 hover:text-slate-600 font-bold">✕</button>
+      </div>
+      <p class="text-xs text-slate-500">Bitte Admin-PIN eingeben, um Läufer anzumelden, QR-Startkarten zu drucken oder Excel-Ergebnisse herunterzuladen.</p>
+      <form onsubmit="submitPin(event)" class="space-y-3">
+        <input
+          id="pin-input"
+          type="password"
+          inputmode="numeric"
+          placeholder="PIN eingeben"
+          class="w-full px-4 py-3 text-center text-xl tracking-widest font-bold rounded-xl border border-slate-300 focus:border-indigo-500 outline-none"
+        />
+        <div id="pin-error" class="hidden text-xs font-semibold text-rose-600 text-center">Falsche PIN.</div>
+        <div class="flex gap-2">
+          <button type="button" onclick="closePinModal()" class="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm">
+            Abbrechen
+          </button>
+          <button type="submit" class="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm">
+            Entsperren
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- RUNNER QR MODAL -->
+  <div id="qr-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 space-y-4 animate-pop text-center">
+      <div class="flex items-center justify-between">
+        <span class="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-xs font-extrabold">📷 Läufer-QR-Code (VP &amp; Handy-Login)</span>
+        <button onclick="closeQrModal()" class="text-slate-400 hover:text-slate-600 font-bold text-lg">✕</button>
+      </div>
+
+      <div>
+        <div id="qr-runner-bib" class="text-xs font-mono font-bold text-slate-500"></div>
+        <h3 id="qr-runner-name" class="text-xl font-black text-slate-900 mt-0.5"></h3>
+        <p class="text-xs text-slate-500 mt-1">
+          <strong>1. Am VP scannen:</strong> Loggt sofort eine Runde.<br />
+          <strong>2. Mit eigenem Handy scannen:</strong> Öffnet den persönlichen Handy-Logger.
+        </p>
+      </div>
+
+      <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col items-center">
+        <img id="qr-img" src="" alt="QR-Code" class="w-56 h-56 rounded-xl bg-white p-2 border border-slate-200" />
+      </div>
+
+      <div class="space-y-2">
+        <input id="qr-url-input" type="text" readonly class="w-full px-3 py-2 rounded-xl bg-slate-100 border border-slate-200 text-xs font-mono text-slate-700 text-center select-all" />
+        <div class="flex gap-2">
+          <button onclick="printSingleQrCard()" class="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs">
+            🖨 Karte drucken
+          </button>
+          <button onclick="copyQrLink()" class="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs">
+            📋 Link kopieren
+          </button>
+          <a id="qr-open-btn" href="#" target="_blank" class="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center justify-center">
+            ↗ Handy-Ansicht
+          </a>
+        </div>
+        <button onclick="regenerateRunnerToken()" class="w-full py-2 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-700 font-semibold text-xs">
+          🔄 Neuen QR-Code generieren (alten Code sperren)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ---------------- STATE ----------------
+    let appState = {
+      settings: {
+        eventName: 'Rundenlauf Live-Tracker',
+        mode: 'auto',
+        regCutoffTime: '08:00',
+        startTime: '08:01',
+        endTime: '16:16',
+        lapDistanceKm: '1.0',
+        cooldownSec: '15',
+        allowMobileLogging: 'true',
+        vpMode: 'open',
+        vpCameraAllowed: 'true'
+      },
+      runners: [],
+      laps: [],
+      storageType: 'server'
+    };
+
+    let adminTokensMap = {}; // runnerId -> { token }
+    let adminVpSecret = '';
+    let localVpKey = localStorage.getItem('rl_vp_key') || '';
+    let isVpAuthorizedDevice = false;
+    let activeQrRunnerId = null;
+
+    let serverOffsetMs = 0;
+    let currentView = 'log';
+    let adminPin = sessionStorage.getItem('rl_admin_pin') || '';
+    let kioskOnlyLocal = localStorage.getItem('rl_kiosk_only') === 'true';
+    let soundEnabled = localStorage.getItem('rl_vp_sound') !== 'false';
+
+    // Scan Feedback State
+    let scanFeedback = null; // { type: 'success'|'cooldown'|'prestart'|'error'|'processing', ... }
+    let scanFeedbackResetTimer = null;
+    let lastAcceptedToken = '';
+    let lastAcceptedTime = 0;
+
+    // ---------------- AUDIO FEEDBACK (WEB AUDIO API) ----------------
+    let audioCtx = null;
+    function playBeep(kind) {
+      if (!soundEnabled) return;
+      try {
+        if (!audioCtx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          audioCtx = new AC();
+        }
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        if (kind === 'success') {
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(880, now);
+          osc.frequency.setValueAtTime(1174.66, now + 0.08);
+          gain.gain.setValueAtTime(0.22, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+          osc.start(now);
+          osc.stop(now + 0.25);
+        } else if (kind === 'cooldown' || kind === 'info') {
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(587.33, now);
+          gain.gain.setValueAtTime(0.16, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+          osc.start(now);
+          osc.stop(now + 0.19);
+        } else {
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(220, now);
+          gain.gain.setValueAtTime(0.18, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.30);
+          osc.start(now);
+          osc.stop(now + 0.31);
+        }
+      } catch (e) {}
+    }
+
+    function toggleSound() {
+      soundEnabled = !soundEnabled;
+      localStorage.setItem('rl_vp_sound', soundEnabled ? 'true' : 'false');
+      if (soundEnabled) playBeep('info');
+      updateSoundButton();
+    }
+
+    function updateSoundButton() {
+      const btn = document.getElementById('btn-toggle-sound');
+      if (!btn) return;
+      btn.textContent = soundEnabled ? '🔊 Signalton an' : '🔇 Signalton aus';
+      btn.className = soundEnabled
+        ? 'px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold'
+        : 'px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 text-xs font-bold';
+    }
+
+    // ---------------- UTILITIES ----------------
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function extractTokenFromQrClient(raw) {
+      const s = String(raw || '').replace(/[\x00-\x1F\x7F]+/g, '').trim();
+      if (!s) return null;
+      const m1 = s.match(/[\/\-&_:>Öö\\'?!]r[\/\-&_:>Öö\\'?!]([0-9a-fA-F]{20,32})(?:[^0-9a-fA-F]|$)/i);
+      if (m1 && m1[1]) return m1[1].toLowerCase();
+      const m2 = s.match(/^([0-9a-fA-F]{20,32})$/);
+      if (m2 && m2[1]) return m2[1].toLowerCase();
+
+      const deShiftMap = { '=': '0', '!': '1', '"': '2', '§': '3', '$': '4', '%': '5', '&': '6', '/': '7', '(': '8', ')': '9' };
+      const usShiftMap = { ')': '0', '!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7', '*': '8', '(': '9' };
+      const tailMatch = s.match(/[\/\-&_:>Öö\\'?!=]r[\/\-&_:>Öö\\'?!=](.{20,36})$/i);
+      if (tailMatch && tailMatch[1]) {
+        for (const map of [deShiftMap, usShiftMap]) {
+          const unshifted = tailMatch[1].split('').map(ch => map[ch] || ch).join('');
+          const mHex = unshifted.match(/^([0-9a-fA-F]{20,32})/);
+          if (mHex && mHex[1]) return mHex[1].toLowerCase();
+        }
+      }
+      return null;
+    }
+
+    function nowSynced() {
+      return Date.now() + serverOffsetMs;
+    }
+
+    function formatTimeBerlin(ts) {
+      if (!ts) return '–';
+      return new Intl.DateTimeFormat('de-DE', {
+        timeZone: 'Europe/Berlin',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      }).format(new Date(ts));
+    }
+
+    function formatDuration(ms) {
+      if (!ms || ms <= 0 || !isFinite(ms)) return '–';
+      const totalSec = Math.round(ms / 1000);
+      const h = Math.floor(totalSec / 3600);
+      const m = Math.floor((totalSec % 3600) / 60);
+      const s = totalSec % 60;
+      if (h > 0) {
+        return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      }
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')} min`;
+    }
+
+    function getBerlinSecSinceMidnight(ts) {
+      const parts = new Intl.DateTimeFormat('de-DE', {
+        timeZone: 'Europe/Berlin',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      }).formatToParts(new Date(ts));
+      const m = {};
+      for (const p of parts) m[p.type] = p.value;
+      return (parseInt(m.hour || '0', 10) % 24) * 3600 + parseInt(m.minute || '0', 10) * 60 + parseInt(m.second || '0', 10);
+    }
+
+    function parseHHMM(val, fallback) {
+      const s = typeof val === 'string' && /^\d{1,2}:\d{2}$/.test(val.trim()) ? val.trim() : fallback;
+      const [h, m] = s.split(':').map(Number);
+      return h * 3600 + m * 60;
+    }
+
+    function formatCountdown(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      if (h > 0) return `${h} Std. ${String(m).padStart(2, '0')} Min. ${String(r).padStart(2, '0')} Sek.`;
+      if (m > 0) return `${m} Min. ${String(r).padStart(2, '0')} Sek.`;
+      return `${r} Sek.`;
+    }
+
+    function getRaceStatus(nowMs = nowSynced()) {
+      const st = appState.settings;
+      if (st.mode === 'open') {
+        return {
+          canLog: true,
+          phase: 'manual_open',
+          shortLabel: 'Freigeschaltet (Testmodus)',
+          bannerText: '🟢 Testmodus / Manuelle Freigabe aktiv – Halte deinen QR-Code vor den Scanner, um eine Runde zu loggen.',
+          bannerClass: 'bg-emerald-50 border-b border-emerald-200 text-emerald-900 font-semibold'
+        };
+      }
+      if (st.mode === 'closed') {
+        return {
+          canLog: false,
+          phase: 'manual_closed',
+          shortLabel: 'Manuell gesperrt',
+          bannerText: '🔴 Runden-Logging wurde durch die Rennleitung gesperrt.',
+          bannerClass: 'bg-rose-50 border-b border-rose-200 text-rose-900 font-semibold'
+        };
+      }
+
+      const cur = getBerlinSecSinceMidnight(nowMs);
+      const reg = parseHHMM(st.regCutoffTime, '08:00');
+      const start = parseHHMM(st.startTime, '08:01');
+      const end = parseHHMM(st.endTime, '16:16');
+
+      if (cur < reg) {
+        return {
+          canLog: false,
+          phase: 'registration',
+          shortLabel: `Anmeldung bis ${st.regCutoffTime} Uhr`,
+          bannerText: `⏳ Anmeldephase (bis ${st.regCutoffTime} Uhr) – Automatischer Start auf Runde um ${st.startTime} Uhr (in ${formatCountdown(start - cur)}).`,
+          bannerClass: 'bg-amber-50 border-b border-amber-200 text-amber-900'
+        };
+      }
+      if (cur < start) {
+        return {
+          canLog: false,
+          phase: 'pre_start',
+          shortLabel: `Start um ${st.startTime} Uhr`,
+          bannerText: `🚦 Bereitmachen! QR-Runden-Logging startet automatisch um ${st.startTime}:00 Uhr (in ${formatCountdown(start - cur)}).`,
+          bannerClass: 'bg-amber-100 border-b border-amber-300 text-amber-950 font-semibold'
+        };
+      }
+      if (cur >= start && cur < end) {
+        return {
+          canLog: true,
+          phase: 'running',
+          shortLabel: 'Rennen läuft',
+          bannerText: `🟢 RENNEN AKTIV – Halte deinen QR-Code vor den VP-Scanner! (Automatischer Stopp um ${st.endTime} Uhr • Restzeit: ${formatCountdown(end - cur)})`,
+          bannerClass: 'bg-emerald-50 border-b border-emerald-200 text-emerald-900 font-semibold'
+        };
+      }
+      return {
+        canLog: false,
+        phase: 'finished',
+        shortLabel: `Beendet (${st.endTime} Uhr)`,
+        bannerText: `🏁 Rennen beendet – Das Runden-Logging wurde um ${st.endTime} Uhr automatisch gestoppt.`,
+        bannerClass: 'bg-slate-200 border-b border-slate-300 text-slate-800 font-semibold'
+      };
+    }
+
+    // ---------------- UNIVERSAL USB QR-SCANNER ENGINE (HID INPUT TRAP + WEB SERIAL COM) ----------------
+    // Uses a dedicated auto-focused invisible <input id="qr-scanner-trap"> so:
+    // 1. Browser focus is genuinely anchored (fixes focus loss, Firefox '/' Quick-Find, Windows Alt+Numpad menu theft, and Chrome Ctrl+J).
+    // 2. Supports ALL USB/2.4GHz/Bluetooth 2D scanners: DE-QWERTZ, US-QWERTY, Alt+Numpad ASCII, Unicode packets, fast or slow speed, with or without Enter suffix.
+    // 3. Still strictly prevents manual keypress logging at VP (only cryptographic 24-char runner QR tokens are accepted; random keystrokes are silently wiped).
+    let trapAutoSubmitTimer = null;
+    let trapIdleWipeTimer = null;
+    let serialPortConnected = false;
+
+    function isModalOpen() {
+      const pm = document.getElementById('pin-modal');
+      const qm = document.getElementById('qr-modal');
+      return (pm && !pm.classList.contains('hidden')) || (qm && !qm.classList.contains('hidden'));
+    }
+
+    function keepScannerFocused() {
+      if (currentView !== 'log' || isModalOpen()) return;
+      const trap = document.getElementById('qr-scanner-trap');
+      if (!trap) return;
+      const vpLockedForThisBrowser = appState.settings.vpMode === 'locked' && !isVpAuthorizedDevice && !adminPin;
+      if (vpLockedForThisBrowser) return;
+
+      if (document.activeElement !== trap) {
+        try {
+          trap.focus({ preventScroll: true });
+        } catch (e) {
+          try { trap.focus(); } catch (err) {}
+        }
+      }
+      updateFocusIndicator();
+    }
+
+    function activateScannerFocus(ev) {
+      if (ev) ev.stopPropagation();
+      const trap = document.getElementById('qr-scanner-trap');
+      if (trap) {
+        try {
+          trap.focus({ preventScroll: true });
+        } catch (e) {
+          trap.focus();
+        }
+      }
+      updateFocusIndicator();
+    }
+
+    function handleVpAreaClick(ev) {
+      const interactive = ev.target.closest('button, a, input, select, textarea');
+      if (interactive && interactive.id !== 'focus-warning') {
+        setTimeout(keepScannerFocused, 60);
+        return;
+      }
+      keepScannerFocused();
+    }
+
+    function flushScannerTrap(fromEnterKey = false) {
+      const trap = document.getElementById('qr-scanner-trap');
+      if (!trap) return;
+      if (trapAutoSubmitTimer) {
+        clearTimeout(trapAutoSubmitTimer);
+        trapAutoSubmitTimer = null;
+      }
+      if (trapIdleWipeTimer) {
+        clearTimeout(trapIdleWipeTimer);
+        trapIdleWipeTimer = null;
+      }
+
+      const raw = (trap.value || '').trim();
+      trap.value = '';
+      if (!raw) return;
+
+      const token = extractTokenFromQrClient(raw);
+      if (token) {
+        handleDetectedQrPayload(raw, token);
+      } else if (fromEnterKey && raw.length >= 16) {
+        // Long burst that wasn't a runner QR code (e.g. scanned a wrong/foreign QR code)
+        playBeep('error');
+        setScanFeedback({
+          type: 'error',
+          title: 'Fremder QR-Code gescannt',
+          subtitle: 'Dieser QR-Code gehört nicht zu einem angemeldeten Teilnehmer dieser Veranstaltung.'
+        }, 3500);
+      }
+      // Short random keystrokes (< 16 chars) are silently discarded so keyboard presses do nothing.
+    }
+
+    function scheduleScannerTrapCheck() {
+      const trap = document.getElementById('qr-scanner-trap');
+      if (!trap) return;
+
+      if (trapAutoSubmitTimer) clearTimeout(trapAutoSubmitTimer);
+      if (trapIdleWipeTimer) clearTimeout(trapIdleWipeTimer);
+
+      const val = trap.value || '';
+      if (!val) return;
+
+      // If scanner embedded a newline inside value
+      if (val.includes('\n') || val.includes('\r')) {
+        flushScannerTrap(true);
+        return;
+      }
+
+      // Auto-submit 150ms after last character if a complete runner QR token is present (for scanners without Enter suffix)
+      trapAutoSubmitTimer = setTimeout(() => {
+        const currentVal = trap.value || '';
+        if (extractTokenFromQrClient(currentVal)) {
+          flushScannerTrap(false);
+        }
+      }, 150);
+
+      // Wipe stale random characters after 700ms of inactivity
+      trapIdleWipeTimer = setTimeout(() => {
+        const currentVal = trap.value || '';
+        if (extractTokenFromQrClient(currentVal)) {
+          flushScannerTrap(false);
+        } else {
+          trap.value = '';
+        }
+      }, 700);
+    }
+
+    function setupUsbScannerTrap() {
+      const trap = document.getElementById('qr-scanner-trap');
+      if (!trap) return;
+
+      trap.addEventListener('input', () => {
+        scheduleScannerTrapCheck();
+      });
+
+      trap.addEventListener('paste', () => {
+        setTimeout(() => flushScannerTrap(true), 20);
+      });
+
+      trap.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === 'Tab') {
+          e.preventDefault();
+          flushScannerTrap(true);
+          return;
+        }
+        // Prevent Ctrl+J (ASCII LF) or Ctrl+M (ASCII CR) scanner suffixes from opening Browser Downloads!
+        if (e.ctrlKey && ['j', 'J', 'm', 'M'].includes(e.key)) {
+          e.preventDefault();
+          flushScannerTrap(true);
+        }
+      });
+
+      trap.addEventListener('blur', () => {
+        updateFocusIndicator();
+        if (currentView === 'log' && !isModalOpen() && document.hasFocus()) {
+          setTimeout(keepScannerFocused, 40);
+        }
+      });
+
+      // Capture-phase safety net on window: if focus was briefly outside #qr-scanner-trap when a scan started,
+      // immediately block browser shortcuts ('/' Quick-Find, Ctrl+J) and route the scan straight into #qr-scanner-trap!
+      window.addEventListener('keydown', (e) => {
+        if (currentView !== 'log' || isModalOpen()) return;
+        const active = document.activeElement;
+        if (active === trap) return;
+        const tag = (active?.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+        if (e.ctrlKey && ['j', 'J', 'm', 'M'].includes(e.key)) {
+          e.preventDefault();
+          flushScannerTrap(true);
+          return;
+        }
+        if (e.ctrlKey || e.metaKey) return;
+
+        if (e.key === '/') {
+          e.preventDefault();
+        }
+
+        keepScannerFocused();
+        if (e.key === 'Enter' || e.key === 'Tab') {
+          e.preventDefault();
+          flushScannerTrap(true);
+        } else if (e.key && e.key.length === 1 && !e.altKey) {
+          trap.value += e.key;
+          e.preventDefault();
+          scheduleScannerTrapCheck();
+        }
+      }, true);
+
+      // Setup Admin Scanner Diagnostic Field
+      const adminTestInp = document.getElementById('admin-scanner-test-input');
+      if (adminTestInp) {
+        let adminTestTimer = null;
+        const evaluateAdminTest = () => {
+          const raw = (adminTestInp.value || '').trim();
+          const resBox = document.getElementById('admin-scanner-test-result');
+          if (!raw || !resBox) return;
+          const tok = extractTokenFromQrClient(raw);
+          if (!tok) {
+            resBox.className = 'text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-300 rounded-xl px-3.5 py-2.5 min-h-[40px] flex items-center';
+            resBox.textContent = `Empfangen (${raw.length} Zeichen): Kein Läufer-Token erkannt – Inhalt: "${raw.slice(0, 45)}"`;
+            return;
+          }
+          let matchedRunner = null;
+          for (const r of appState.runners) {
+            if (adminTokensMap[r.id]?.token === tok) {
+              matchedRunner = r;
+              break;
+            }
+          }
+          if (matchedRunner) {
+            resBox.className = 'text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-xl px-3.5 py-2.5 min-h-[40px] flex items-center';
+            resBox.textContent = `✅ USB-Scanner OK! Erkannt: ${matchedRunner.bib ? '#' + matchedRunner.bib + ' ' : ''}${matchedRunner.name}`;
+          } else {
+            resBox.className = 'text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-300 rounded-xl px-3.5 py-2.5 min-h-[40px] flex items-center';
+            resBox.textContent = `QR-Format erkannt (Token ${tok.slice(0, 8)}…), gehört aber zu keinem aktuellen Läufer.`;
+          }
+          adminTestInp.value = '';
+        };
+
+        adminTestInp.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === 'Tab' || (e.ctrlKey && ['j', 'J', 'm', 'M'].includes(e.key))) {
+            e.preventDefault();
+            if (adminTestTimer) clearTimeout(adminTestTimer);
+            evaluateAdminTest();
+          }
+        });
+        adminTestInp.addEventListener('input', () => {
+          if (adminTestTimer) clearTimeout(adminTestTimer);
+          adminTestTimer = setTimeout(() => {
+            if ((adminTestInp.value || '').trim().length >= 20) evaluateAdminTest();
+          }, 220);
+        });
+      }
+
+      // Optional Web Serial API (for USB scanners configured in USB-COM / Virtual Serial mode)
+      if ('serial' in navigator) {
+        const serialBtn = document.getElementById('btn-usb-serial');
+        if (serialBtn) serialBtn.classList.remove('hidden');
+        navigator.serial.getPorts().then(ports => {
+          if (ports && ports.length > 0) {
+            openSerialScannerPort(ports[0]);
+          }
+        }).catch(() => {});
+      }
+    }
+
+    function focusAdminScannerTest() {
+      const el = document.getElementById('admin-scanner-test-input');
+      if (!el) return;
+      el.value = '';
+      el.focus();
+      const resBox = document.getElementById('admin-scanner-test-result');
+      if (resBox) {
+        resBox.className = 'text-xs font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-xl px-3.5 py-2.5 min-h-[40px] flex items-center';
+        resBox.textContent = 'Bereit – bitte jetzt einen Läufer-QR-Code mit dem USB-Scanner scannen...';
+      }
+    }
+
+    async function connectUsbSerialScanner() {
+      if (!('serial' in navigator)) {
+        alert('Web-Serial wird nur in Chrome oder Edge unterstützt. Standard-USB-Scanner (Tastatur/HID-Modus) benötigen diesen Button nicht und funktionieren sofort automatisch!');
+        return;
+      }
+      try {
+        const port = await navigator.serial.requestPort();
+        await openSerialScannerPort(port);
+      } catch (err) {
+        // User cancelled dialog
+      } finally {
+        keepScannerFocused();
+      }
+    }
+
+    async function openSerialScannerPort(port) {
+      if (serialPortConnected) return;
+      try {
+        await port.open({ baudRate: 9600 });
+        serialPortConnected = true;
+        const btn = document.getElementById('btn-usb-serial');
+        if (btn) {
+          btn.textContent = '🔌 USB-COM verbunden';
+          btn.className = 'px-3 py-2 rounded-xl bg-emerald-100 text-emerald-900 border border-emerald-300 text-xs font-bold';
+        }
+        updateFocusIndicator();
+
+        const decoder = new TextDecoderStream();
+        port.readable.pipeTo(decoder.writable).catch(() => {});
+        const reader = decoder.readable.getReader();
+        let serialBuf = '';
+        let serialFlushTimer = null;
+
+        const processSerialBuf = () => {
+          const raw = serialBuf.trim();
+          serialBuf = '';
+          if (!raw) return;
+          const tok = extractTokenFromQrClient(raw);
+          if (tok) {
+            handleDetectedQrPayload(raw, tok);
+          }
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value) {
+            serialBuf += value;
+            if (serialBuf.includes('\r') || serialBuf.includes('\n')) {
+              if (serialFlushTimer) clearTimeout(serialFlushTimer);
+              processSerialBuf();
+            } else {
+              if (serialFlushTimer) clearTimeout(serialFlushTimer);
+              serialFlushTimer = setTimeout(processSerialBuf, 140);
+            }
+          }
+        }
+      } catch (err) {
+        serialPortConnected = false;
+      }
+    }
+
+    // ---------------- OPTIONAL CAMERA QR-SCANNER AT VP ----------------
+    let vpStream = null;
+    let vpScanRaf = null;
+    let vpBarcodeDetector = ('BarcodeDetector' in window)
+      ? (() => { try { return new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { return null; } })()
+      : null;
+    let lastVpCamFrameTs = 0;
+
+    async function toggleVpCamera() {
+      if (vpStream) {
+        stopVpCamera();
+      } else {
+        await startVpCamera();
+      }
+    }
+
+    async function startVpCamera() {
+      try {
+        vpStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        const video = document.getElementById('vp-video');
+        video.srcObject = vpStream;
+        await video.play();
+        document.getElementById('vp-camera-box').classList.remove('hidden');
+        document.getElementById('btn-toggle-vp-cam').textContent = '⏹ Kamera-Scanner stoppen';
+        vpScanLoop();
+      } catch (err) {
+        alert('Kamera konnte nicht gestartet werden (Berechtigung oder keine Kamera gefunden). Ein USB-/Funk-QR-Scanner funktioniert weiterhin automatisch.');
+      }
+    }
+
+    function stopVpCamera() {
+      if (vpScanRaf) {
+        cancelAnimationFrame(vpScanRaf);
+        vpScanRaf = null;
+      }
+      if (vpStream) {
+        vpStream.getTracks().forEach(t => t.stop());
+        vpStream = null;
+      }
+      const video = document.getElementById('vp-video');
+      if (video) video.srcObject = null;
+      document.getElementById('vp-camera-box').classList.add('hidden');
+      const btn = document.getElementById('btn-toggle-vp-cam');
+      if (btn) btn.textContent = '📷 Kamera-Scanner starten';
+    }
+
+    async function vpScanLoop(ts = 0) {
+      if (!vpStream) return;
+      if (ts - lastVpCamFrameTs > 130) {
+        lastVpCamFrameTs = ts;
+        const video = document.getElementById('vp-video');
+        if (video && video.readyState >= 2) {
+          let rawQr = null;
+          if (vpBarcodeDetector) {
+            try {
+              const codes = await vpBarcodeDetector.detect(video);
+              if (codes && codes.length > 0) rawQr = codes[0].rawValue;
+            } catch (e) {
+              vpBarcodeDetector = null;
+            }
+          }
+          if (!rawQr && typeof jsQR === 'function') {
+            const canvas = document.getElementById('vp-canvas');
+            const w = 420;
+            const h = Math.max(240, Math.round((video.videoHeight / Math.max(1, video.videoWidth)) * w));
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            ctx.drawImage(video, 0, 0, w, h);
+            const img = ctx.getImageData(0, 0, w, h);
+            const code = jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
+            if (code && code.data) rawQr = code.data;
+          }
+          if (rawQr) {
+            const tok = extractTokenFromQrClient(rawQr);
+            if (tok) {
+              handleDetectedQrPayload(rawQr, tok);
+            } else if (Date.now() - lastAcceptedTime > 2500) {
+              lastAcceptedTime = Date.now();
+              setScanFeedback({
+                type: 'error',
+                title: 'Fremder QR-Code erkannt',
+                subtitle: 'Dieser QR-Code gehört nicht zu einem angemeldeten Läufer dieser Veranstaltung.'
+              }, 3200);
+              playBeep('error');
+            }
+          }
+        }
+      }
+      vpScanRaf = requestAnimationFrame(vpScanLoop);
+    }
+
+    // ---------------- PROCESS VP QR SCAN ----------------
+    let isSubmittingScan = false;
+
+    async function handleDetectedQrPayload(rawQr, token) {
+      const now = Date.now();
+      // Silent 3-second debounce for the exact same token so continuous scanners don't flicker after a successful scan
+      if (token === lastAcceptedToken && (now - lastAcceptedTime < 3000)) {
+        return;
+      }
+      if (isSubmittingScan) return;
+
+      isSubmittingScan = true;
+      lastAcceptedToken = token;
+      lastAcceptedTime = now;
+
+      // Keep focus anchored on #qr-scanner-trap for instant next scan
+      keepScannerFocused();
+
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (localVpKey) headers['x-vp-key'] = localVpKey;
+        if (adminPin) headers['x-admin-pin'] = adminPin;
+
+        const res = await fetch('/api/vp/scan', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ qrData: rawQr || token })
+        });
+        const data = await res.json();
+
+        if (res.ok && data.ok) {
+          playBeep('success');
+          setScanFeedback({
+            type: 'success',
+            runnerName: data.runnerName,
+            runnerBib: data.runnerBib,
+            runnerCategory: data.runnerCategory,
+            lapNumber: data.lapNumber,
+            distanceKm: data.distanceKm,
+            splitMs: data.splitMs,
+            timestamp: data.lap?.timestamp || Date.now()
+          }, 4800);
+          await fetchStateFallback();
+        } else if (res.status === 429 || data.code === 'COOLDOWN') {
+          playBeep('cooldown');
+          setScanFeedback({
+            type: 'cooldown',
+            runnerName: data.runnerName,
+            runnerBib: data.runnerBib,
+            lapNumber: data.lapNumber,
+            waitSec: data.waitSec,
+            message: data.error
+          }, 3800);
+        } else if (res.status === 403 && data.code === 'RACE_LOCKED') {
+          playBeep('info');
+          setScanFeedback({
+            type: 'prestart',
+            runnerName: data.runnerName,
+            runnerBib: data.runnerBib,
+            runnerCategory: data.runnerCategory,
+            phase: data.phase,
+            message: data.error
+          }, 4500);
+        } else {
+          playBeep('error');
+          setScanFeedback({
+            type: 'error',
+            title: 'Scan abgelehnt',
+            subtitle: data.error || 'QR-Code konnte nicht gebucht werden.'
+          }, 4000);
+        }
+      } catch (err) {
+        playBeep('error');
+        setScanFeedback({
+          type: 'error',
+          title: 'Netzwerkfehler',
+          subtitle: 'Verbindung zum Server fehlgeschlagen. Bitte erneut scannen.'
+        }, 4000);
+      } finally {
+        isSubmittingScan = false;
+      }
+    }
+
+    function setScanFeedback(fb, durationMs = 4500) {
+      scanFeedback = fb;
+      if (scanFeedbackResetTimer) clearTimeout(scanFeedbackResetTimer);
+      renderVpScannerCard();
+      if (fb) {
+        scanFeedbackResetTimer = setTimeout(() => {
+          scanFeedback = null;
+          renderVpScannerCard();
+        }, durationMs);
+      }
+    }
+
+    // ---------------- DATA AGGREGATION ----------------
+    function computeRunnerStats() {
+      const lapsByRunner = new Map();
+      for (const r of appState.runners) lapsByRunner.set(r.id, []);
+      for (const l of appState.laps) {
+        if (lapsByRunner.has(l.runnerId)) {
+          lapsByRunner.get(l.runnerId).push(l);
+        }
+      }
+
+      const lapKm = parseFloat(appState.settings.lapDistanceKm) || 1.0;
+      const startSec = parseHHMM(appState.settings.startTime, '08:01');
+
+      const stats = appState.runners.map(r => {
+        const rl = lapsByRunner.get(r.id) || [];
+        rl.sort((a, b) => a.timestamp - b.timestamp);
+        const count = rl.length;
+        const lastLapTs = count > 0 ? rl[count - 1].timestamp : null;
+        const firstLapTs = count > 0 ? rl[0].timestamp : null;
+
+        let avgMs = null;
+        if (count > 0) {
+          const firstSec = getBerlinSecSinceMidnight(firstLapTs);
+          const raceStartApproxTs = firstLapTs - ((firstSec - startSec) * 1000);
+          if (firstSec > startSec && (firstSec - startSec) < 12 * 3600) {
+            avgMs = (lastLapTs - raceStartApproxTs) / count;
+          } else if (count >= 2) {
+            avgMs = (lastLapTs - firstLapTs) / (count - 1);
+          }
+        }
+
+        return {
+          ...r,
+          lapsList: rl,
+          lapCount: count,
+          distanceKm: count * lapKm,
+          lastLapTs,
+          firstLapTs,
+          avgMs
+        };
+      });
+
+      const ranked = [...stats].sort((a, b) => {
+        if (b.lapCount !== a.lapCount) return b.lapCount - a.lapCount;
+        if (a.lapCount > 0 && a.lastLapTs !== b.lastLapTs) return a.lastLapTs - b.lastLapTs;
+        return a.name.localeCompare(b.name, 'de');
+      });
+
+      ranked.forEach((item, idx) => {
+        item.rank = idx + 1;
+      });
+
+      return { stats, ranked };
+    }
+
+    // ---------------- CONNECTION (SSE + FALLBACK POLL) ----------------
+    let eventSource = null;
+
+    function setConnectionBadge(online) {
+      const badge = document.getElementById('conn-badge');
+      const dot = document.getElementById('conn-dot');
+      const txt = document.getElementById('conn-text');
+      if (online) {
+        badge.className = 'inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30';
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+        txt.textContent = 'Live verbunden';
+      } else {
+        badge.className = 'inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30';
+        dot.className = 'w-2 h-2 rounded-full bg-amber-400';
+        txt.textContent = 'Verbinde...';
+      }
+    }
+
+    function applyIncomingState(data) {
+      if (!data || !data.settings) return;
+      if (data.serverTime) {
+        serverOffsetMs = data.serverTime - Date.now();
+      }
+      appState = data;
+      if (adminPin) {
+        fetchAdminTokens();
+      }
+      renderAll();
+    }
+
+    function connectLiveStream() {
+      if (eventSource) {
+        try { eventSource.close(); } catch (e) {}
+      }
+      eventSource = new EventSource('/api/events');
+
+      eventSource.addEventListener('state', (e) => {
+        setConnectionBadge(true);
+        try {
+          applyIncomingState(JSON.parse(e.data));
+        } catch (err) {}
+      });
+
+      eventSource.onopen = () => setConnectionBadge(true);
+      eventSource.onerror = () => setConnectionBadge(false);
+    }
+
+    async function fetchStateFallback() {
+      try {
+        const res = await fetch('/api/state');
+        if (res.ok) {
+          setConnectionBadge(true);
+          applyIncomingState(await res.json());
+        }
+      } catch (e) {
+        setConnectionBadge(false);
+      }
+    }
+
+    async function checkLocalVpKey() {
+      if (!localVpKey) {
+        isVpAuthorizedDevice = false;
+        return;
+      }
+      try {
+        const res = await fetch('/api/vp/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ vpKey: localVpKey })
+        });
+        if (res.ok) {
+          const d = await res.json();
+          isVpAuthorizedDevice = Boolean(d.valid);
+          renderAll();
+        }
+      } catch (e) {}
+    }
+
+    async function fetchAdminTokens() {
+      if (!adminPin) return;
+      try {
+        const res = await fetch('/api/admin/tokens', {
+          headers: { 'x-admin-pin': adminPin }
+        });
+        if (res.ok) {
+          const d = await res.json();
+          adminTokensMap = d.tokens || {};
+          adminVpSecret = d.vpSecret || '';
+          isVpAuthorizedDevice = Boolean(localVpKey && localVpKey === adminVpSecret);
+          renderAdmin();
+        }
+      } catch (e) {}
+    }
+
+    // ---------------- RENDERING ----------------
+    let lastCanLogState = null;
+
+    function updateFocusIndicator() {
+      const warn = document.getElementById('focus-warning');
+      const dot = document.getElementById('hid-status-dot');
+      const title = document.getElementById('hid-status-title');
+      const sub = document.getElementById('hid-status-sub');
+      if (!warn || currentView !== 'log') return;
+
+      if (serialPortConnected) {
+        warn.classList.add('hidden');
+        dot.className = 'w-3.5 h-3.5 rounded-full bg-emerald-500 animate-pulse';
+        title.textContent = 'USB-COM QR-Scanner direkt verbunden & empfangsbereit';
+        if (sub) sub.textContent = 'Serielle Direktverbindung aktiv (funktioniert sogar im Hintergrund)';
+        return;
+      }
+
+      const trap = document.getElementById('qr-scanner-trap');
+      const hasDocFocus = document.hasFocus();
+      const trapReady = hasDocFocus && (!trap || document.activeElement === trap);
+
+      warn.classList.toggle('hidden', hasDocFocus);
+
+      if (hasDocFocus) {
+        dot.className = 'w-3.5 h-3.5 rounded-full bg-emerald-500 animate-pulse';
+        title.textContent = 'USB-QR-Scanner aktiv & empfangsbereit';
+        if (sub) sub.textContent = 'Nur QR-Scan-Erfassung • Manuelles Loggen per Tastendruck ist deaktiviert';
+        if (!trapReady && !isModalOpen() && trap) {
+          try { trap.focus({ preventScroll: true }); } catch (e) {}
+        }
+      } else {
+        dot.className = 'w-3.5 h-3.5 rounded-full bg-indigo-500';
+        title.textContent = 'USB-Scanner bereit (einmal ins Fenster klicken, falls anderes Programm aktiv war)';
+      }
+    }
+
+    window.addEventListener('focus', () => {
+      keepScannerFocused();
+      updateFocusIndicator();
+    });
+    window.addEventListener('blur', updateFocusIndicator);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) setTimeout(keepScannerFocused, 60);
+    });
+
+    function updateClockAndStatus() {
+      const now = nowSynced();
+      document.getElementById('hdr-clock').textContent = formatTimeBerlin(now);
+      const st = getRaceStatus(now);
+
+      const phaseEl = document.getElementById('hdr-phase-badge');
+      phaseEl.textContent = st.shortLabel;
+      phaseEl.className = st.canLog ? 'font-semibold text-emerald-400' : 'font-medium text-amber-300';
+
+      const banner = document.getElementById('race-banner');
+      banner.textContent = st.bannerText;
+      banner.className = `${st.bannerClass} px-4 py-2.5 text-center text-sm transition-colors`;
+
+      updateFocusIndicator();
+
+      if (lastCanLogState !== st.canLog) {
+        lastCanLogState = st.canLog;
+        renderVpScannerCard();
+      }
+    }
+
+    function renderNavigation() {
+      document.getElementById('hdr-title').textContent = appState.settings.eventName || 'Rundenlauf Live-Tracker';
+      document.title = (appState.settings.eventName || 'Rundenlauf Live-Tracker') + ' • QR-Scanner';
+
+      const isUnlocked = Boolean(adminPin);
+      document.getElementById('nav-admin').classList.toggle('hidden', !isUnlocked);
+      document.getElementById('btn-logout-top').classList.toggle('hidden', !isUnlocked);
+      document.getElementById('btn-unlock-top').classList.toggle('hidden', isUnlocked);
+
+      // Hide secondary tabs on VP Kiosk monitor when Kiosk-Only is checked and Admin is locked
+      const hideExtras = kioskOnlyLocal && !isUnlocked;
+      document.getElementById('nav-board').classList.toggle('hidden', hideExtras);
+      document.getElementById('nav-mobile-link').classList.toggle('hidden', hideExtras);
+
+      if (hideExtras && currentView === 'board') {
+        currentView = 'log';
+      }
+      if (!isUnlocked && currentView === 'admin') {
+        currentView = 'log';
+      }
+      if (currentView !== 'log' && vpStream) {
+        stopVpCamera();
+      }
+
+      document.getElementById('view-log').classList.toggle('hidden', currentView !== 'log');
+      document.getElementById('view-board').classList.toggle('hidden', currentView !== 'board');
+      document.getElementById('view-admin').classList.toggle('hidden', currentView !== 'admin');
+
+      const activeCls = 'px-3.5 py-2 rounded-lg text-sm font-semibold bg-emerald-600 text-white shadow-sm';
+      const idleCls = 'px-3.5 py-2 rounded-lg text-sm font-semibold bg-slate-800 text-slate-200 hover:bg-slate-700';
+      document.getElementById('nav-log').className = currentView === 'log' ? activeCls : idleCls;
+      document.getElementById('nav-board').className = (currentView === 'board' ? activeCls : idleCls) + (hideExtras ? ' hidden' : '');
+      document.getElementById('nav-admin').className = (currentView === 'admin'
+        ? 'px-3.5 py-2 rounded-lg text-sm font-semibold bg-indigo-500 text-white ring-2 ring-indigo-300'
+        : 'px-3.5 py-2 rounded-lg text-sm font-semibold bg-slate-800 text-indigo-300 hover:bg-slate-700') + (!isUnlocked ? ' hidden' : '');
+
+      // Optional Camera Toggle visibility on VP screen
+      const allowCam = appState.settings.vpCameraAllowed !== 'false';
+      const camBtn = document.getElementById('btn-toggle-vp-cam');
+      if (camBtn) {
+        camBtn.classList.toggle('hidden', !allowCam);
+        if (!allowCam && vpStream) stopVpCamera();
+      }
+
+      // VP station lock check
+      const vpLockedForThisBrowser = appState.settings.vpMode === 'locked' && !isVpAuthorizedDevice && !isUnlocked;
+      document.getElementById('vp-locked-notice').classList.toggle('hidden', !vpLockedForThisBrowser);
+      document.getElementById('vp-active-area').classList.toggle('hidden', vpLockedForThisBrowser);
+    }
+
+    function switchView(view) {
+      if (view === 'admin' && !adminPin) {
+        openPinModal();
+        return;
+      }
+      currentView = view;
+      renderAll();
+      if (view === 'log') {
+        setTimeout(keepScannerFocused, 40);
+      }
+    }
+
+    function renderVpScannerCard() {
+      const card = document.getElementById('scan-display-card');
+      if (!card) return;
+
+      const status = getRaceStatus(nowSynced());
+
+      if (scanFeedback) {
+        if (scanFeedback.type === 'success') {
+          card.className = 'bg-emerald-600 text-white rounded-3xl shadow-xl border-4 border-emerald-300 p-8 sm:p-12 text-center min-h-[300px] flex flex-col items-center justify-center animate-pop';
+          card.innerHTML = `
+            <div class="w-20 h-20 rounded-full bg-white/20 flex items-center justify-center text-5xl mb-3">✅</div>
+            <div class="text-sm sm:text-base font-extrabold uppercase tracking-widest text-emerald-100">Runde erfolgreich geloggt</div>
+            <div class="text-3xl sm:text-5xl font-black mt-2 leading-tight">
+              ${scanFeedback.runnerBib ? `<span class="opacity-85 mr-2">#${esc(scanFeedback.runnerBib)}</span>` : ''}${esc(scanFeedback.runnerName)}
+            </div>
+            ${scanFeedback.runnerCategory ? `<div class="text-sm sm:text-base text-emerald-100 mt-1 font-semibold">${esc(scanFeedback.runnerCategory)}</div>` : ''}
+            <div class="mt-6 inline-flex flex-wrap items-center justify-center gap-4 sm:gap-8 bg-emerald-800/50 px-6 py-3.5 rounded-2xl border border-emerald-400/40">
+              <div>
+                <div class="text-[11px] uppercase font-bold text-emerald-200">Neue Runde</div>
+                <div class="text-3xl font-black">#${scanFeedback.lapNumber}</div>
+              </div>
+              <div class="h-8 w-px bg-emerald-400/30"></div>
+              <div>
+                <div class="text-[11px] uppercase font-bold text-emerald-200">Gesamtdistanz</div>
+                <div class="text-2xl font-extrabold">${Number(scanFeedback.distanceKm || 0).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 })} km</div>
+              </div>
+              <div class="h-8 w-px bg-emerald-400/30"></div>
+              <div>
+                <div class="text-[11px] uppercase font-bold text-emerald-200">Uhrzeit</div>
+                <div class="text-xl font-mono font-bold">${formatTimeBerlin(scanFeedback.timestamp)}</div>
+              </div>
+            </div>`;
+          return;
+        }
+
+        if (scanFeedback.type === 'cooldown') {
+          card.className = 'bg-amber-50 text-amber-950 rounded-3xl shadow-lg border-4 border-amber-400 p-8 sm:p-12 text-center min-h-[300px] flex flex-col items-center justify-center animate-pop';
+          card.innerHTML = `
+            <div class="text-5xl mb-3">⏱</div>
+            <div class="text-xs font-black uppercase tracking-widest text-amber-700">Doppel-Scan-Schutz • Bereits gezählt</div>
+            <div class="text-2xl sm:text-4xl font-black mt-1.5">
+              ${scanFeedback.runnerBib ? `#${esc(scanFeedback.runnerBib)} ` : ''}${esc(scanFeedback.runnerName || '')}
+            </div>
+            <div class="mt-3 text-base sm:text-lg font-bold text-amber-900">
+              Steht aktuell auf <span class="px-2.5 py-0.5 rounded-lg bg-amber-200 font-black">Runde #${scanFeedback.lapNumber || 0}</span>
+            </div>
+            <div class="text-xs text-amber-700 mt-2">Nächster Scan für diesen Läufer in ${scanFeedback.waitSec || 0} Sek. möglich.</div>`;
+          return;
+        }
+
+        if (scanFeedback.type === 'prestart') {
+          card.className = 'bg-indigo-50 text-indigo-950 rounded-3xl shadow-lg border-4 border-indigo-300 p-8 sm:p-12 text-center min-h-[300px] flex flex-col items-center justify-center animate-pop';
+          card.innerHTML = `
+            <div class="text-5xl mb-3">🔎</div>
+            <div class="text-xs font-black uppercase tracking-widest text-indigo-600">QR-Code Check erfolgreich</div>
+            <div class="text-2xl sm:text-4xl font-black mt-1.5">
+              ${scanFeedback.runnerBib ? `#${esc(scanFeedback.runnerBib)} ` : ''}${esc(scanFeedback.runnerName || '')}
+            </div>
+            ${scanFeedback.runnerCategory ? `<div class="text-sm text-indigo-700 mt-0.5">${esc(scanFeedback.runnerCategory)}</div>` : ''}
+            <div class="mt-4 px-4 py-2 rounded-xl bg-white border border-indigo-200 text-sm font-bold text-indigo-900">
+              ${esc(scanFeedback.message || 'Runden-Logging ist aktuell gesperrt.')}
+            </div>`;
+          return;
+        }
+
+        if (scanFeedback.type === 'error') {
+          card.className = 'bg-rose-600 text-white rounded-3xl shadow-xl border-4 border-rose-300 p-8 sm:p-12 text-center min-h-[300px] flex flex-col items-center justify-center animate-pop';
+          card.innerHTML = `
+            <div class="text-5xl mb-3">❌</div>
+            <div class="text-2xl sm:text-3xl font-black">${esc(scanFeedback.title || 'Scan fehlgeschlagen')}</div>
+            <div class="text-sm sm:text-base text-rose-100 mt-2 max-w-md">${esc(scanFeedback.subtitle || '')}</div>`;
+          return;
+        }
+      }
+
+      // IDLE STATE
+      if (appState.runners.length === 0) {
+        card.className = 'bg-white rounded-3xl shadow-sm border-2 border-dashed border-slate-300 p-10 text-center min-h-[300px] flex flex-col items-center justify-center';
+        card.innerHTML = `
+          <div class="text-4xl mb-3">👟</div>
+          <div class="text-xl font-extrabold text-slate-800">Noch keine Läufer angemeldet</div>
+          <p class="text-xs text-slate-500 max-w-md mt-1.5">
+            Öffne oben rechts über das Schloss-Symbol die Verwaltung (Standard-PIN: 1234), um Teilnehmer vor 08:00 Uhr anzumelden und ihre QR-Startkarten auszudrucken.
+          </p>`;
+        return;
+      }
+
+      if (status.canLog) {
+        card.className = 'bg-white rounded-3xl shadow-md border-2 border-emerald-400 p-8 sm:p-12 text-center min-h-[300px] flex flex-col items-center justify-center';
+        card.innerHTML = `
+          <div class="w-24 h-24 rounded-3xl bg-emerald-50 border-2 border-emerald-300 flex items-center justify-center mb-4 relative">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-12 h-12 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2M21 17v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2M7 7h3v3H7V7zm7 0h3v3h-3V7zM7 14h3v3H7v-3zm7 3h3v-3h-3v3z" />
+            </svg>
+          </div>
+          <h2 class="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">QR-Code vor den Scanner halten</h2>
+          <p class="text-sm text-slate-500 mt-2 max-w-lg">
+            Deine Runde wird beim Scannen automatisch erfasst und mit Signalton bestätigt.
+          </p>
+          <div class="mt-5 inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-emerald-50 text-emerald-800 text-xs font-bold border border-emerald-200">
+            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
+            Bereit für nächsten Läufer (${appState.runners.length} Teilnehmer aktiv)
+          </div>`;
+      } else {
+        card.className = 'bg-slate-50 rounded-3xl shadow-inner border-2 border-slate-200 p-8 sm:p-12 text-center min-h-[300px] flex flex-col items-center justify-center';
+        card.innerHTML = `
+          <div class="text-5xl mb-3">${status.phase === 'finished' ? '🏁' : '⏳'}</div>
+          <h2 class="text-2xl font-black text-slate-800">
+            ${status.phase === 'finished' ? 'Runden-Logging beendet' : `Automatischer Start um ${esc(appState.settings.startTime || '08:01')} Uhr`}
+          </h2>
+          <p class="text-sm text-slate-500 mt-2 max-w-md">
+            ${status.phase === 'finished'
+              ? `Das Rennen wurde um ${esc(appState.settings.endTime || '16:16')} Uhr automatisch gestoppt.`
+              : 'Du kannst deinen QR-Code schon jetzt kurz vor den Scanner halten, um die Lesbarkeit zu testen (es wird noch keine Runde gezählt).'}
+          </p>`;
+      }
+    }
+
+    function renderVpRecentList() {
+      const listEl = document.getElementById('vp-recent-list');
+      const totalEl = document.getElementById('vp-total-counter');
+      if (!listEl || !totalEl) return;
+
+      totalEl.textContent = `${appState.laps.length} ${appState.laps.length === 1 ? 'Runde' : 'Runden'} gesamt`;
+
+      if (appState.laps.length === 0) {
+        listEl.innerHTML = `<div class="py-6 text-center text-xs text-slate-400">Noch keine Runden gescannt.</div>`;
+        return;
+      }
+
+      const runnerMap = new Map(appState.runners.map(r => [r.id, r]));
+      const sortedAsc = [...appState.laps].sort((a, b) => a.timestamp - b.timestamp);
+      const counts = new Map();
+      const annotated = sortedAsc.map(l => {
+        const c = (counts.get(l.runnerId) || 0) + 1;
+        counts.set(l.runnerId, c);
+        return { ...l, lapNum: c };
+      });
+
+      const latest6 = annotated.slice(-6).reverse();
+      listEl.innerHTML = latest6.map(item => {
+        const r = runnerMap.get(item.runnerId);
+        const srcText = item.source === 'mobile' ? '📱 Handy' : (item.source === 'admin' ? '⚙ Admin' : '📷 VP-Scan');
+        return `
+          <div class="py-2.5 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-black text-xs shrink-0">
+                Runde #${item.lapNum}
+              </span>
+              <div class="min-w-0">
+                <div class="font-bold text-slate-900 truncate">
+                  ${r?.bib ? `<span class="font-mono text-xs text-slate-500 mr-1">#${esc(r.bib)}</span>` : ''}${r ? esc(r.name) : 'Unbekannt'}
+                </div>
+              </div>
+            </div>
+            <div class="flex items-center gap-2.5 shrink-0 text-xs">
+              <span class="text-slate-400">${srcText}</span>
+              <span class="font-mono font-semibold text-slate-700">${formatTimeBerlin(item.timestamp)} Uhr</span>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function renderLeaderboard() {
+      const { ranked } = computeRunnerStats();
+      const lapKm = parseFloat(appState.settings.lapDistanceKm) || 1.0;
+      const totalLaps = appState.laps.length;
+      const totalKm = (totalLaps * lapKm).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+
+      document.getElementById('kpi-runners').textContent = String(appState.runners.length);
+      document.getElementById('kpi-laps').textContent = String(totalLaps);
+      document.getElementById('kpi-km').textContent = `${totalKm} km`;
+      document.getElementById('kpi-laplen').textContent = `${lapKm.toLocaleString('de-DE')} km`;
+
+      const q = (document.getElementById('board-search').value || '').trim().toLowerCase();
+      const filtered = q
+        ? ranked.filter(r => r.name.toLowerCase().includes(q) || r.bib.toLowerCase().includes(q) || r.category.toLowerCase().includes(q))
+        : ranked;
+
+      const tbody = document.getElementById('leaderboard-body');
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-slate-400">Keine Einträge vorhanden.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(r => {
+        let rankBadge = `<span class="font-bold text-slate-600">${r.rank}.</span>`;
+        if (r.lapCount > 0 && r.rank === 1) rankBadge = `<span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-amber-100 text-amber-800 font-black">🥇</span>`;
+        else if (r.lapCount > 0 && r.rank === 2) rankBadge = `<span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-slate-200 text-slate-800 font-black">🥈</span>`;
+        else if (r.lapCount > 0 && r.rank === 3) rankBadge = `<span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-orange-100 text-orange-800 font-black">🥉</span>`;
+
+        return `
+          <tr class="hover:bg-slate-50">
+            <td class="py-3 px-4">${rankBadge}</td>
+            <td class="py-3 px-4 font-mono text-xs font-bold text-slate-600">${r.bib ? '#' + esc(r.bib) : '–'}</td>
+            <td class="py-3 px-4">
+              <div class="font-bold text-slate-900">${esc(r.name)}</div>
+              ${r.category ? `<div class="text-xs text-slate-500">${esc(r.category)}</div>` : ''}
+            </td>
+            <td class="py-3 px-4 text-right font-black text-base text-emerald-700">${r.lapCount}</td>
+            <td class="py-3 px-4 text-right font-semibold text-slate-700">${r.distanceKm.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 })} km</td>
+            <td class="py-3 px-4 text-right font-mono text-xs text-slate-600">${formatTimeBerlin(r.lastLapTs)}</td>
+            <td class="py-3 px-4 text-right font-mono text-xs text-slate-600">${formatDuration(r.avgMs)}</td>
+          </tr>`;
+      }).join('');
+    }
+
+    function renderAdmin() {
+      if (!adminPin) return;
+      document.getElementById('chk-kiosk-only').checked = kioskOnlyLocal;
+      document.getElementById('db-type-label').textContent =
+        appState.storageType === 'postgres' ? 'Datenbank: PostgreSQL (Cloud)' : 'Datenbank: Server-Speicher';
+
+      const vpStatusEl = document.getElementById('vp-auth-status');
+      if (isVpAuthorizedDevice) {
+        vpStatusEl.textContent = '✅ Dieser Rechner ist als VP-Scanner-Station autorisiert';
+        vpStatusEl.className = 'text-xs font-bold text-emerald-700';
+      } else {
+        vpStatusEl.textContent = appState.settings.vpMode === 'locked'
+          ? '⚠️ Noch nicht als VP-Station autorisiert'
+          : 'VP-Scanner aktuell auf jedem VP-Rechner offen';
+        vpStatusEl.className = 'text-xs font-semibold text-slate-500';
+      }
+
+      const st = appState.settings;
+      const setIfIdle = (id, val) => {
+        const el = document.getElementById(id);
+        if (el && document.activeElement !== el) el.value = val;
+      };
+      setIfIdle('set-mode', st.mode || 'auto');
+      setIfIdle('set-event', st.eventName || '');
+      setIfIdle('set-start', st.startTime || '08:01');
+      setIfIdle('set-end', st.endTime || '16:16');
+      setIfIdle('set-reg', st.regCutoffTime || '08:00');
+      setIfIdle('set-km', st.lapDistanceKm || '1.0');
+      setIfIdle('set-cooldown', st.cooldownSec || '15');
+      setIfIdle('set-mobile', st.allowMobileLogging === 'false' ? 'false' : 'true');
+      setIfIdle('set-vpcam', st.vpCameraAllowed === 'false' ? 'false' : 'true');
+      setIfIdle('set-vpmode', st.vpMode === 'locked' ? 'locked' : 'open');
+
+      // Recent laps feed
+      const runnerMap = new Map(appState.runners.map(r => [r.id, r]));
+      const recent = [...appState.laps].sort((a, b) => b.timestamp - a.timestamp).slice(0, 35);
+      const recentEl = document.getElementById('admin-recent-laps');
+
+      if (recent.length === 0) {
+        recentEl.innerHTML = `<div class="text-xs text-slate-400 py-6 text-center">Noch keine Runden gebucht.</div>`;
+      } else {
+        recentEl.innerHTML = recent.map(l => {
+          const r = runnerMap.get(l.runnerId);
+          const srcBadge = l.source === 'mobile'
+            ? `<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-bold">📱 Handy</span>`
+            : (l.source === 'admin'
+                ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">⚙ Admin</span>`
+                : `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">📷 VP-Scan</span>`);
+          return `
+            <div class="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-xs">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="font-bold text-slate-800 truncate">${r ? esc(r.name) : 'Unbekannt'}</span>
+                  ${srcBadge}
+                </div>
+                <div class="text-slate-500 font-mono">${formatTimeBerlin(l.timestamp)} Uhr</div>
+              </div>
+              <button onclick="stornoLap('${esc(l.id)}')" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold shrink-0">
+                Storno
+              </button>
+            </div>`;
+        }).join('');
+      }
+
+      // Runners table in Admin
+      const { stats } = computeRunnerStats();
+      stats.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+      const tbody = document.getElementById('admin-runners-body');
+
+      if (stats.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="4" class="py-6 text-center text-xs text-slate-400">Noch keine Teilnehmer gemeldet.</td></tr>`;
+      } else {
+        tbody.innerHTML = stats.map(r => {
+          const lastLapId = r.lapsList.length > 0 ? r.lapsList[r.lapsList.length - 1].id : '';
+          return `
+            <tr class="hover:bg-slate-50">
+              <td class="py-2 px-3 font-mono text-xs font-bold text-slate-600">${r.bib ? '#' + esc(r.bib) : '–'}</td>
+              <td class="py-2 px-3">
+                <div class="font-semibold text-slate-900">${esc(r.name)}</div>
+                ${r.category ? `<div class="text-xs text-slate-400">${esc(r.category)}</div>` : ''}
+              </td>
+              <td class="py-2 px-3 text-center font-black text-emerald-700">${r.lapCount}</td>
+              <td class="py-2 px-3 text-right whitespace-nowrap space-x-1">
+                <button onclick="openQrModal('${esc(r.id)}')" title="Läufer-QR-Code anzeigen & drucken" class="px-2.5 py-1 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-800 font-bold text-xs">📱 QR-Code</button>
+                <button onclick="adminAddLap('${esc(r.id)}')" title="Admin-Korrektur: +1 Runde" class="px-2.5 py-1 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-800 font-bold text-xs">+1</button>
+                <button onclick="stornoLap('${esc(lastLapId)}')" ${!lastLapId ? 'disabled' : ''} title="Admin-Korrektur: Letzte Runde abziehen" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 disabled:opacity-40 text-amber-900 font-bold text-xs">-1</button>
+                <button onclick="deleteRunner('${esc(r.id)}')" title="Läufer löschen" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold text-xs">🗑</button>
+              </td>
+            </tr>`;
+        }).join('');
+      }
+    }
+
+    function renderAll() {
+      updateSoundButton();
+      renderNavigation();
+      updateClockAndStatus();
+      renderVpScannerCard();
+      renderVpRecentList();
+      renderLeaderboard();
+      renderAdmin();
+    }
+
+    // ---------------- QR MODAL & PRINTABLE QR START CARDS ----------------
+    function openQrModal(runnerId) {
+      const r = appState.runners.find(x => x.id === runnerId);
+      const sec = adminTokensMap[runnerId];
+      if (!r || !sec || !sec.token) {
+        alert('QR-Daten werden noch geladen – bitte kurz warten.');
+        return;
+      }
+      activeQrRunnerId = runnerId;
+      const origin = window.location.origin;
+      const personalUrl = `${origin}/r/${sec.token}`;
+
+      document.getElementById('qr-runner-bib').textContent = r.bib ? `Startnummer #${r.bib}` : '';
+      document.getElementById('qr-runner-name').textContent = r.name;
+      document.getElementById('qr-url-input').value = personalUrl;
+      document.getElementById('qr-open-btn').href = personalUrl;
+      document.getElementById('qr-img').src = `/api/qr/${encodeURIComponent(sec.token)}?origin=${encodeURIComponent(origin)}`;
+
+      document.getElementById('qr-modal').classList.remove('hidden');
+    }
+
+    function closeQrModal() {
+      document.getElementById('qr-modal').classList.add('hidden');
+      activeQrRunnerId = null;
+    }
+
+    async function copyQrLink() {
+      const inp = document.getElementById('qr-url-input');
+      try {
+        await navigator.clipboard.writeText(inp.value);
+        alert('Persönlicher QR-Direktlink in die Zwischenablage kopiert!');
+      } catch (e) {
+        inp.select();
+        document.execCommand('copy');
+        alert('Link kopiert!');
+      }
+    }
+
+    async function regenerateRunnerToken() {
+      if (!activeQrRunnerId) return;
+      if (!confirm('Neuen QR-Code für diesen Teilnehmer erzeugen? Ein bereits ausgedruckter alter QR-Code dieses Läufers wird dadurch ungültig.')) return;
+      const res = await adminFetch(`/api/admin/runners/${encodeURIComponent(activeQrRunnerId)}/regenerate-token`, {
+        method: 'POST'
+      });
+      if (res.ok) {
+        const d = await res.json();
+        adminTokensMap[activeQrRunnerId] = { token: d.token };
+        openQrModal(activeQrRunnerId);
+        renderAdmin();
+      }
+    }
+
+    function printSingleQrCard() {
+      if (!activeQrRunnerId) return;
+      const r = appState.runners.find(x => x.id === activeQrRunnerId);
+      if (!r) return;
+      openPrintWindowForRunners([r]);
+    }
+
+    function printAllQrCards() {
+      if (appState.runners.length === 0) {
+        alert('Bitte zuerst Teilnehmer anmelden.');
+        return;
+      }
+      const sorted = [...appState.runners].sort((a, b) => a.name.localeCompare(b.name, 'de'));
+      openPrintWindowForRunners(sorted);
+    }
+
+    function openPrintWindowForRunners(runnersList) {
+      const origin = window.location.origin;
+      const evTitle = esc(appState.settings.eventName || 'Rundenlauf');
+
+      const cardsHtml = runnersList.map(r => {
+        const sec = adminTokensMap[r.id] || {};
+        if (!sec.token) return '';
+        const qrSrc = `${origin}/api/qr/${encodeURIComponent(sec.token)}?origin=${encodeURIComponent(origin)}`;
+        return `
+          <div class="card">
+            <div class="ev">${evTitle}</div>
+            <div class="name">${r.bib ? `<span class="bib">#${esc(r.bib)}</span> ` : ''}${esc(r.name)}</div>
+            ${r.category ? `<div class="cat">${esc(r.category)}</div>` : '<div class="cat">&nbsp;</div>'}
+            <img src="${qrSrc}" alt="QR-Code" />
+            <div class="hint"><b>Am VP:</b> Scannen = Runde loggen<br/><b>Am Handy:</b> Scannen = Mein Login</div>
+          </div>`;
+      }).join('');
+
+      const win = window.open('', '_blank');
+      if (!win) {
+        alert('Pop-up blockiert – bitte Pop-ups für diese Seite erlauben.');
+        return;
+      }
+      win.document.write(`<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <title>QR-Startkarten • ${evTitle}</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 16px; color: #0f172a; }
+    .toolbar { margin-bottom: 16px; padding: 12px 16px; background: #f1f5f9; border-radius: 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .btn { background: #0f172a; color: #fff; border: 0; padding: 10px 18px; border-radius: 10px; font-weight: 700; cursor: pointer; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .card { border: 1.5px dashed #64748b; border-radius: 14px; padding: 14px 10px; text-align: center; page-break-inside: avoid; }
+    .ev { font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: #64748b; font-weight: 800; }
+    .name { font-size: 16px; font-weight: 900; margin-top: 4px; line-height: 1.2; }
+    .bib { background: #0f172a; color: #fff; padding: 1px 6px; border-radius: 5px; font-family: monospace; font-size: 13px; }
+    .cat { font-size: 11px; color: #475569; margin-top: 2px; }
+    .card img { width: 156px; height: 156px; margin: 8px auto; display: block; }
+    .hint { font-size: 10px; color: #334155; line-height: 1.35; background: #f8fafc; border-radius: 8px; padding: 6px; }
+    @media print { .toolbar { display: none; } body { margin: 0; } }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div><strong>${runnersList.length} QR-Startkarte(n)</strong> – Ein QR-Code für beide Wege: Runden-Scan am VP &amp; persönlicher Smartphone-Login.</div>
+    <button class="btn" onclick="window.print()">🖨 Jetzt drucken</button>
+  </div>
+  <div class="grid">${cardsHtml}</div>
+</body>
+</html>`);
+      win.document.close();
+    }
+
+    // ---------------- ADMIN AUTH & ACTIONS ----------------
+    function openPinModal() {
+      document.getElementById('pin-error').classList.add('hidden');
+      document.getElementById('pin-input').value = '';
+      document.getElementById('pin-modal').classList.remove('hidden');
+      setTimeout(() => document.getElementById('pin-input').focus(), 50);
+    }
+
+    function closePinModal() {
+      document.getElementById('pin-modal').classList.add('hidden');
+      if (currentView === 'log') {
+        setTimeout(keepScannerFocused, 40);
+      }
+    }
+
+    async function submitPin(e) {
+      e.preventDefault();
+      const pin = document.getElementById('pin-input').value.trim();
+      if (!pin) return;
+      try {
+        const res = await fetch('/api/admin/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin })
+        });
+        if (res.ok) {
+          adminPin = pin;
+          sessionStorage.setItem('rl_admin_pin', pin);
+          closePinModal();
+          currentView = 'admin';
+          await fetchAdminTokens();
+          renderAll();
+        } else {
+          document.getElementById('pin-error').classList.remove('hidden');
+        }
+      } catch (err) {
+        alert('Server nicht erreichbar.');
+      }
+    }
+
+    function logoutAdmin() {
+      adminPin = '';
+      adminTokensMap = {};
+      sessionStorage.removeItem('rl_admin_pin');
+      closeQrModal();
+      currentView = 'log';
+      renderAll();
+      setTimeout(keepScannerFocused, 50);
+    }
+
+    function toggleKioskOnly(checked) {
+      kioskOnlyLocal = Boolean(checked);
+      localStorage.setItem('rl_kiosk_only', kioskOnlyLocal ? 'true' : 'false');
+    }
+
+    function authorizeThisVpComputer() {
+      if (!adminVpSecret) {
+        alert('VP-Schlüssel wird geladen – bitte kurz warten.');
+        return;
+      }
+      localVpKey = adminVpSecret;
+      localStorage.setItem('rl_vp_key', localVpKey);
+      isVpAuthorizedDevice = true;
+      renderAll();
+      alert('Dieser Rechner ist jetzt dauerhaft als offizielle VP-Scanner-Station autorisiert.');
+    }
+
+    async function adminFetch(url, options = {}) {
+      const headers = {
+        'Content-Type': 'application/json',
+        'x-admin-pin': adminPin,
+        ...(options.headers || {})
+      };
+      const res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        alert('PIN abgelaufen oder geändert. Bitte erneut anmelden.');
+        logoutAdmin();
+        throw new Error('Unauthorized');
+      }
+      return res;
+    }
+
+    async function addSingleRunner(e) {
+      e.preventDefault();
+      const bib = document.getElementById('inp-bib').value.trim();
+      const name = document.getElementById('inp-name').value.trim();
+      const category = document.getElementById('inp-cat').value.trim();
+      if (!name) return;
+
+      const res = await adminFetch('/api/admin/runners', {
+        method: 'POST',
+        body: JSON.stringify({ bib, name, category })
+      });
+      if (res.ok) {
+        document.getElementById('inp-bib').value = '';
+        document.getElementById('inp-name').value = '';
+        document.getElementById('inp-cat').value = '';
+        document.getElementById('inp-name').focus();
+        await fetchAdminTokens();
+        await fetchStateFallback();
+      }
+    }
+
+    async function addBulkRunners() {
+      const raw = document.getElementById('inp-bulk').value;
+      const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      if (lines.length === 0) return;
+
+      const runners = lines.map(line => {
+        const sep = line.includes(';') ? ';' : (line.includes('\t') ? '\t' : null);
+        if (sep) {
+          const parts = line.split(sep).map(s => s.trim());
+          if (parts.length >= 3) return { bib: parts[0], name: parts[1], category: parts[2] };
+          if (parts.length === 2) return { bib: parts[0], name: parts[1], category: '' };
+        }
+        return { bib: '', name: line, category: '' };
+      }).filter(r => r.name);
+
+      const res = await adminFetch('/api/admin/runners', {
+        method: 'POST',
+        body: JSON.stringify({ runners })
+      });
+      if (res.ok) {
+        document.getElementById('inp-bulk').value = '';
+        await fetchAdminTokens();
+        await fetchStateFallback();
+      }
+    }
+
+    async function adminAddLap(runnerId) {
+      await adminFetch('/api/admin/laps', {
+        method: 'POST',
+        body: JSON.stringify({ runnerId })
+      });
+      await fetchStateFallback();
+    }
+
+    async function stornoLap(lapId) {
+      if (!lapId) return;
+      await adminFetch('/api/admin/laps/' + encodeURIComponent(lapId), { method: 'DELETE' });
+      await fetchStateFallback();
+    }
+
+    async function deleteRunner(id) {
+      const r = appState.runners.find(x => x.id === id);
+      const name = r ? r.name : id;
+      if (!confirm(`Läufer „${name}“ inklusive aller geloggten Runden wirklich löschen?`)) return;
+      await adminFetch('/api/admin/runners/' + encodeURIComponent(id), { method: 'DELETE' });
+      await fetchStateFallback();
+    }
+
+    async function saveSettings() {
+      const newPin = document.getElementById('set-newpin').value.trim();
+      const selectedVpMode = document.getElementById('set-vpmode').value;
+
+      if (selectedVpMode === 'locked' && !isVpAuthorizedDevice && adminVpSecret) {
+        if (confirm('Du aktivierst den geschützten VP-Modus. Soll DIESER Rechner direkt als offizielle VP-Scanner-Station freigeschaltet werden?')) {
+          localVpKey = adminVpSecret;
+          localStorage.setItem('rl_vp_key', localVpKey);
+          isVpAuthorizedDevice = true;
+        }
+      }
+
+      const payload = {
+        mode: document.getElementById('set-mode').value,
+        eventName: document.getElementById('set-event').value.trim() || 'Rundenlauf Live-Tracker',
+        startTime: document.getElementById('set-start').value || '08:01',
+        endTime: document.getElementById('set-end').value || '16:16',
+        regCutoffTime: document.getElementById('set-reg').value || '08:00',
+        lapDistanceKm: document.getElementById('set-km').value || '1.0',
+        cooldownSec: document.getElementById('set-cooldown').value || '15',
+        allowMobileLogging: document.getElementById('set-mobile').value,
+        vpCameraAllowed: document.getElementById('set-vpcam').value,
+        vpMode: selectedVpMode
+      };
+      if (newPin) payload.newPin = newPin;
+
+      const res = await adminFetch('/api/admin/settings', {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        if (newPin) {
+          adminPin = newPin;
+          sessionStorage.setItem('rl_admin_pin', newPin);
+          document.getElementById('set-newpin').value = '';
+        }
+        await fetchStateFallback();
+        alert('Einstellungen gespeichert.');
+      } else {
+        const d = await res.json();
+        alert(d.error || 'Fehler beim Speichern.');
+      }
+    }
+
+    async function resetAllLaps() {
+      if (!confirm('Alle bisher geloggten Runden auf 0 zurücksetzen? (Die angemeldeten Läufer und ihre gedruckten QR-Codes bleiben gültig!)')) return;
+      await adminFetch('/api/admin/reset-laps', { method: 'POST' });
+      await fetchStateFallback();
+    }
+
+    async function resetEverything() {
+      if (!confirm('ACHTUNG: Wirklich ALLE Läufer und ALLE Runden unwiderruflich löschen?')) return;
+      await adminFetch('/api/admin/reset-all', { method: 'POST' });
+      await fetchStateFallback();
+    }
+
+    // ---------------- EXCEL (.XLSX) & BACKUP EXPORT ----------------
+    function exportExcel() {
+      const { ranked } = computeRunnerStats();
+      const lapKm = parseFloat(appState.settings.lapDistanceKm) || 1.0;
+      const origin = window.location.origin;
+
+      const sheet1Data = ranked.map(r => ({
+        'Platz': r.rank,
+        'Startnummer': r.bib || '',
+        'Name': r.name,
+        'Verein / Klasse': r.category || '',
+        'Runden': r.lapCount,
+        'Distanz (km)': Number(r.distanceKm.toFixed(2)),
+        'Erste Buchung': r.firstLapTs ? formatTimeBerlin(r.firstLapTs) : '',
+        'Letzte Runde': r.lastLapTs ? formatTimeBerlin(r.lastLapTs) : '',
+        'Ø Rundenzeit': formatDuration(r.avgMs)
+      }));
+
+      const runnerMap = new Map(appState.runners.map(r => [r.id, r]));
+      const perRunnerCounter = new Map();
+      const perRunnerPrevTs = new Map();
+      const sortedLaps = [...appState.laps].sort((a, b) => a.timestamp - b.timestamp);
+
+      const sheet2Data = sortedLaps.map((l, idx) => {
+        const r = runnerMap.get(l.runnerId);
+        const num = (perRunnerCounter.get(l.runnerId) || 0) + 1;
+        perRunnerCounter.set(l.runnerId, num);
+        const prevTs = perRunnerPrevTs.get(l.runnerId);
+        perRunnerPrevTs.set(l.runnerId, l.timestamp);
+        const quelle = l.source === 'mobile'
+          ? 'Handy (Teilnehmer)'
+          : (l.source === 'admin' ? 'Admin-Korrektur' : 'VP QR-Scanner');
+
+        return {
+          'Buchung #': idx + 1,
+          'Uhrzeit': formatTimeBerlin(l.timestamp),
+          'Startnummer': r?.bib || '',
+          'Name': r?.name || 'Unbekannt',
+          'Verein / Klasse': r?.category || '',
+          'Runde Nr.': num,
+          'Distanz kumuliert (km)': Number((num * lapKm).toFixed(2)),
+          'Rundenzeit (seit Vorrunde)': prevTs ? formatDuration(l.timestamp - prevTs) : '–',
+          'Erfassung': quelle
+        };
+      });
+
+      const sheet3Data = [...appState.runners]
+        .sort((a, b) => a.name.localeCompare(b.name, 'de'))
+        .map(r => {
+          const sec = adminTokensMap[r.id] || {};
+          return {
+            'Startnummer': r.bib || '',
+            'Name': r.name,
+            'Verein / Klasse': r.category || '',
+            'QR-Inhalt / Persönlicher Login-Link': sec.token ? `${origin}/r/${sec.token}` : ''
+          };
+        });
+
+      if (typeof XLSX === 'undefined') {
+        alert('Excel-Bibliothek nicht geladen – bitte Internetverbindung prüfen.');
+        return;
+      }
+
+      const wb = XLSX.utils.book_new();
+      const ws1 = XLSX.utils.json_to_sheet(sheet1Data.length ? sheet1Data : [{ Hinweis: 'Keine Läufer vorhanden' }]);
+      const ws2 = XLSX.utils.json_to_sheet(sheet2Data.length ? sheet2Data : [{ Hinweis: 'Keine Runden vorhanden' }]);
+      const ws3 = XLSX.utils.json_to_sheet(sheet3Data.length ? sheet3Data : [{ Hinweis: 'Keine Läufer vorhanden' }]);
+
+      ws1['!cols'] = [{ wch: 8 }, { wch: 14 }, { wch: 26 }, { wch: 22 }, { wch: 10 }, { wch: 14 }, { wch: 15 }, { wch: 15 }, { wch: 16 }];
+      ws2['!cols'] = [{ wch: 11 }, { wch: 12 }, { wch: 14 }, { wch: 26 }, { wch: 20 }, { wch: 11 }, { wch: 22 }, { wch: 24 }, { wch: 20 }];
+      ws3['!cols'] = [{ wch: 14 }, { wch: 26 }, { wch: 22 }, { wch: 56 }];
+
+      XLSX.utils.book_append_sheet(wb, ws1, 'Rangliste');
+      XLSX.utils.book_append_sheet(wb, ws2, 'Rundenprotokoll');
+      XLSX.utils.book_append_sheet(wb, ws3, 'Teilnehmer-QR-Links');
+
+      const dateStr = new Date().toISOString().slice(0, 10);
+      XLSX.writeFile(wb, `Rundenlauf_Ergebnisse_${dateStr}.xlsx`);
+    }
+
+    async function downloadJsonBackup() {
+      const res = await adminFetch('/api/admin/backup');
+      if (!res.ok) return;
+      const data = await res.json();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `Rundenlauf_Backup_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`;
+      a.click();
+    }
+
+    async function importJsonBackup(ev) {
+      const file = ev.target.files?.[0];
+      if (!file) return;
+      if (!confirm('Vorhandene Daten durch dieses Backup ersetzen?')) {
+        ev.target.value = '';
+        return;
+      }
+      const text = await file.text();
+      try {
+        const parsed = JSON.parse(text);
+        const res = await adminFetch('/api/admin/import', {
+          method: 'POST',
+          body: JSON.stringify(parsed)
+        });
+        if (res.ok) {
+          alert('Backup erfolgreich wiederhergestellt!');
+          await fetchAdminTokens();
+          await fetchStateFallback();
+        }
+      } catch (e) {
+        alert('Ungültige Backup-Datei.');
+      }
+      ev.target.value = '';
+    }
+
+    // ---------------- BOOTSTRAP ----------------
+    setupUsbScannerTrap();
+    checkLocalVpKey();
+    if (adminPin) fetchAdminTokens();
+    fetchStateFallback();
+    connectLiveStream();
+    setTimeout(keepScannerFocused, 120);
+    setInterval(() => {
+      updateClockAndStatus();
+      if (currentView === 'log' && !isModalOpen() && document.hasFocus()) {
+        keepScannerFocused();
+      }
+    }, 1000);
+    setInterval(fetchStateFallback, 15000);
+  </script>
+</body>
+</html>

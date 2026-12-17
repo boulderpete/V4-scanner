@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Mein Runden-Logger • QR-Login</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .tap-btn {
+      transition: transform 0.08s ease, box-shadow 0.15s ease;
+      user-select: none;
+    }
+    .tap-btn:active:not(:disabled) {
+      transform: scale(0.96);
+    }
+    @keyframes popIn {
+      0% { opacity: 0; transform: scale(0.93); }
+      100% { opacity: 1; transform: scale(1); }
+    }
+    .animate-pop { animation: popIn 0.16s ease-out forwards; }
+    @keyframes scanLine {
+      0% { top: 12%; opacity: 0.4; }
+      50% { top: 85%; opacity: 1; }
+      100% { top: 12%; opacity: 0.4; }
+    }
+    .scan-laser {
+      position: absolute;
+      left: 10%;
+      right: 10%;
+      height: 3px;
+      border-radius: 9999px;
+      background: linear-gradient(90deg, transparent, #10b981, #34d399, #10b981, transparent);
+      box-shadow: 0 0 10px #10b981;
+      animation: scanLine 2.2s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen flex flex-col">
+
+  <!-- MOBILE HEADER -->
+  <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-lg mx-auto px-4 py-3 flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2">
+          <h1 id="m-event-title" class="font-bold text-base truncate">Rundenlauf Live-Tracker</h1>
+          <span id="m-conn-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0" title="Verbindungsstatus"></span>
+        </div>
+        <div class="flex items-center gap-2 text-xs text-slate-300 mt-0.5">
+          <span id="m-clock" class="font-mono font-semibold text-white">--:--:--</span>
+          <span>Uhr</span>
+          <span>•</span>
+          <span id="m-phase-label" class="text-amber-300 truncate">Verbinde...</span>
+        </div>
+      </div>
+
+      <!-- Tab Switcher (only visible once logged in as runner) -->
+      <div id="m-tabs" class="hidden flex items-center bg-slate-800 p-1 rounded-xl shrink-0">
+        <button id="tab-me" onclick="switchMobileTab('me')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white">
+          Mein Lauf
+        </button>
+        <button id="tab-board" onclick="switchMobileTab('board')" class="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:text-white">
+          Rangliste
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- STATUS BANNER -->
+  <div id="m-banner" class="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2 text-center text-xs font-medium">
+    Lade Teilnehmer-Zugang...
+  </div>
+
+  <!-- MAIN CONTAINER -->
+  <main class="flex-1 max-w-lg w-full mx-auto px-4 py-5 flex flex-col">
+
+    <!-- ==================== LOGIN SCREEN (SAME QR CODE LOGIN) ==================== -->
+    <section id="screen-login" class="hidden my-auto space-y-5">
+      <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-6 space-y-4 text-center">
+        <div class="w-16 h-16 mx-auto rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-3xl font-bold">
+          📷
+        </div>
+        <div>
+          <h2 class="text-xl font-extrabold text-slate-900">Login per Läufer-QR-Code</h2>
+          <p class="text-xs text-slate-500 mt-1 leading-relaxed">
+            Scanne hier genau <strong>denselben persönlichen QR-Code</strong>, den du auch am Verpflegungspunkt (VP) verwendest – oder öffne ihn direkt mit deiner normalen Handy-Kamera.
+          </p>
+        </div>
+
+        <!-- Live Camera QR Box -->
+        <div id="login-cam-box" class="hidden bg-slate-950 rounded-2xl overflow-hidden relative border-2 border-emerald-500">
+          <video id="login-video" playsinline muted class="w-full h-60 object-cover"></video>
+          <canvas id="login-canvas" class="hidden"></canvas>
+          <div class="scan-laser"></div>
+          <div class="bg-slate-900 text-white text-xs py-2 px-3 flex items-center justify-between">
+            <span class="text-emerald-300 font-semibold">QR-Code vor die Kamera halten...</span>
+            <button type="button" onclick="stopLoginCamera()" class="px-2.5 py-1 rounded bg-white/15 font-bold">Stopp</button>
+          </div>
+        </div>
+
+        <div id="login-error" class="hidden text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl p-3"></div>
+
+        <div class="space-y-2.5">
+          <button
+            type="button"
+            id="btn-start-qr-login"
+            onclick="startLoginCamera()"
+            class="tap-btn w-full py-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-base shadow-md flex items-center justify-center gap-2"
+          >
+            <span>📷</span> Kamera starten &amp; QR-Code scannen
+          </button>
+
+          <label class="tap-btn w-full py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer">
+            <span>🖼</span> Alternativ: Foto vom QR-Code aufnehmen / wählen
+            <input type="file" accept="image/*" capture="environment" class="hidden" onchange="scanQrFromImageFile(event)" />
+          </label>
+        </div>
+      </div>
+
+      <div class="text-center">
+        <a href="/" class="text-xs font-semibold text-slate-500 hover:text-slate-800 underline">
+          Zur öffentlichen Live-Rangliste
+        </a>
+      </div>
+    </section>
+
+    <!-- ==================== PERSONAL RUNNER LOGGER SCREEN ==================== -->
+    <section id="screen-runner" class="hidden space-y-4">
+
+      <!-- Personal Profile Card -->
+      <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-5">
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="px-2.5 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 text-[11px] font-extrabold uppercase">
+                Persönlicher QR-Login
+              </span>
+              <span id="r-bib" class="hidden px-2.5 py-0.5 rounded-lg bg-slate-900 text-white text-xs font-mono font-extrabold"></span>
+            </div>
+            <h2 id="r-name" class="text-2xl font-black text-slate-900 mt-1.5 break-words leading-tight">—</h2>
+            <p id="r-cat" class="text-xs text-slate-500 mt-0.5"></p>
+          </div>
+          <div class="text-right shrink-0">
+            <div class="text-[11px] font-bold uppercase text-slate-400">Platz</div>
+            <div id="r-rank" class="text-xl font-black text-indigo-600">–</div>
+          </div>
+        </div>
+
+        <!-- KPI Strip -->
+        <div class="grid grid-cols-3 gap-2.5 mt-4 pt-4 border-t border-slate-100 text-center">
+          <div class="bg-slate-50 rounded-2xl py-2.5 px-2">
+            <div class="text-[11px] font-bold uppercase text-slate-500">Runden</div>
+            <div id="r-laps" class="text-2xl font-black text-emerald-600 mt-0.5">0</div>
+          </div>
+          <div class="bg-slate-50 rounded-2xl py-2.5 px-2">
+            <div class="text-[11px] font-bold uppercase text-slate-500">Distanz</div>
+            <div id="r-km" class="text-lg font-extrabold text-slate-900 mt-1">0,0 km</div>
+          </div>
+          <div class="bg-slate-50 rounded-2xl py-2.5 px-2">
+            <div class="text-[11px] font-bold uppercase text-slate-500">Ø Runde</div>
+            <div id="r-avg" class="text-sm font-mono font-bold text-slate-800 mt-1.5">–</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- GIANT PERSONAL LAP LOG BUTTON -->
+      <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-4">
+        <button
+          id="btn-log-my-lap"
+          type="button"
+          onclick="logMyLap()"
+          disabled
+          class="tap-btn w-full min-h-[124px] rounded-2xl px-6 py-5 flex flex-col items-center justify-center gap-1.5 text-center shadow-lg bg-slate-200 text-slate-500 cursor-not-allowed"
+        >
+          <span id="btn-log-icon" class="text-3xl">⏱</span>
+          <span id="btn-log-main" class="text-xl font-black tracking-tight">Warte auf Freigabe...</span>
+          <span id="btn-log-sub" class="text-xs font-medium opacity-90"></span>
+        </button>
+        <p class="text-[11px] text-center text-slate-400 mt-2.5">
+          Du kannst deine Runde wahlweise am VP per QR-Scanner erfassen lassen oder hier auf deinem eigenen Smartphone loggen.
+        </p>
+      </div>
+
+      <!-- DISPLAY OWN QR CODE ON PHONE (optional convenience for scanning at VP!) -->
+      <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-4">
+        <button
+          type="button"
+          onclick="toggleMyQrPass()"
+          class="w-full flex items-center justify-between text-xs font-extrabold text-slate-700"
+        >
+          <span>📷 Meinen QR-Code für den VP-Scanner einblenden</span>
+          <span id="my-qr-chevron" class="text-slate-400">▼</span>
+        </button>
+        <div id="my-qr-pass" class="hidden mt-4 pt-4 border-t border-slate-100 text-center space-y-2">
+          <img id="my-qr-img" src="" alt="Mein QR-Code" class="w-48 h-48 mx-auto rounded-xl border border-slate-200 p-2 bg-white" />
+          <p class="text-[11px] text-slate-500">Du kannst auch direkt diesen Bildschirm am VP vor den QR-Scanner halten.</p>
+        </div>
+      </div>
+
+      <!-- PERSONAL LAP TIMES LIST -->
+      <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">Meine geloggten Rundenzeiten</h3>
+          <span id="r-last-info" class="text-xs text-slate-400"></span>
+        </div>
+        <div id="r-lap-history" class="space-y-2 max-h-80 overflow-y-auto">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+
+      <!-- Footer Logout Device -->
+      <div class="pt-2 pb-6 text-center">
+        <button onclick="switchRunnerAccount()" class="text-xs font-semibold text-slate-400 hover:text-rose-600 underline">
+          Von diesem Smartphone abmelden (anderen QR-Code scannen)
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== READ-ONLY LIVE LEADERBOARD TAB ==================== -->
+    <section id="screen-board" class="hidden space-y-4">
+      <div class="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="p-4 border-b border-slate-100 flex items-center justify-between">
+          <div>
+            <h2 class="text-base font-extrabold text-slate-900">Live-Rangliste</h2>
+            <p class="text-xs text-slate-500">Nur-Lese-Ansicht • Deine Zeile ist grün markiert</p>
+          </div>
+          <button onclick="switchMobileTab('me')" class="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-bold">
+            ← Mein Lauf
+          </button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-50 text-slate-500 uppercase border-b border-slate-200">
+              <tr>
+                <th class="py-2.5 px-3">Pl.</th>
+                <th class="py-2.5 px-3">Name</th>
+                <th class="py-2.5 px-3 text-right">Runden</th>
+                <th class="py-2.5 px-3 text-right">km</th>
+              </tr>
+            </thead>
+            <tbody id="m-board-body" class="divide-y divide-slate-100">
+              <!-- Populated dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- CONFIRMATION TOAST -->
+  <div id="m-toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-emerald-600 text-white px-5 py-4 rounded-2xl shadow-2xl flex items-center gap-3 w-[92%] max-w-md animate-pop">
+    <div class="text-2xl">✅</div>
+    <div>
+      <div id="m-toast-title" class="font-extrabold text-base">Runde gespeichert!</div>
+      <div id="m-toast-sub" class="text-xs text-emerald-100"></div>
+    </div>
+  </div>
+
+  <script>
+    let myToken = '';
+    let serverOffsetMs = 0;
+    let mobileTab = 'me'; // 'me' | 'board'
+    let isSubmittingLap = false;
+    let toastTimeout = null;
+    let sse = null;
+    let runnerData = null;
+
+    // QR Login Camera state
+    let loginStream = null;
+    let loginRaf = null;
+    let lastLoginFrameTs = 0;
+    let loginBarcodeDetector = ('BarcodeDetector' in window)
+      ? (() => { try { return new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { return null; } })()
+      : null;
+
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function nowSynced() {
+      return Date.now() + serverOffsetMs;
+    }
+
+    function formatTimeBerlin(ts) {
+      if (!ts) return '–';
+      return new Intl.DateTimeFormat('de-DE', {
+        timeZone: 'Europe/Berlin',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      }).format(new Date(ts));
+    }
+
+    function formatDuration(ms) {
+      if (!ms || ms <= 0 || !isFinite(ms)) return '–';
+      const totalSec = Math.round(ms / 1000);
+      const h = Math.floor(totalSec / 3600);
+      const m = Math.floor((totalSec % 3600) / 60);
+      const s = totalSec % 60;
+      if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')} min`;
+    }
+
+    function getBerlinSecSinceMidnight(ts) {
+      const parts = new Intl.DateTimeFormat('de-DE', {
+        timeZone: 'Europe/Berlin',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      }).formatToParts(new Date(ts));
+      const m = {};
+      for (const p of parts) m[p.type] = p.value;
+      return (parseInt(m.hour || '0', 10) % 24) * 3600 + parseInt(m.minute || '0', 10) * 60 + parseInt(m.second || '0', 10);
+    }
+
+    function parseHHMM(val, fallback) {
+      const s = typeof val === 'string' && /^\d{1,2}:\d{2}$/.test(val.trim()) ? val.trim() : fallback;
+      const [h, m] = s.split(':').map(Number);
+      return h * 3600 + m * 60;
+    }
+
+    function formatCountdown(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m ${String(r).padStart(2, '0')}s`;
+      if (m > 0) return `${m}m ${String(r).padStart(2, '0')}s`;
+      return `${r}s`;
+    }
+
+    function getRaceStatus(nowMs = nowSynced()) {
+      const st = runnerData?.settings || {
+        mode: 'auto',
+        regCutoffTime: '08:00',
+        startTime: '08:01',
+        endTime: '16:16',
+        allowMobileLogging: 'true'
+      };
+
+      if (st.allowMobileLogging === 'false') {
+        return {
+          canLog: false,
+          shortLabel: 'Nur VP-Scan aktiv',
+          bannerText: 'ℹ️ Eigenes Handy-Logging ist deaktiviert – bitte deinen QR-Code am VP-Scanner vorhalten.',
+          bannerClass: 'bg-amber-50 border-b border-amber-200 text-amber-900'
+        };
+      }
+
+      if (st.mode === 'open') {
+        return {
+          canLog: true,
+          shortLabel: 'Freigeschaltet',
+          bannerText: '🟢 Freigeschaltet – du kannst deine eigene Runde jetzt direkt hier loggen.',
+          bannerClass: 'bg-emerald-50 border-b border-emerald-200 text-emerald-900 font-semibold'
+        };
+      }
+      if (st.mode === 'closed') {
+        return {
+          canLog: false,
+          shortLabel: 'Gesperrt',
+          bannerText: '🔴 Runden-Logging ist aktuell durch die Rennleitung gesperrt.',
+          bannerClass: 'bg-rose-50 border-b border-rose-200 text-rose-900 font-semibold'
+        };
+      }
+
+      const cur = getBerlinSecSinceMidnight(nowMs);
+      const start = parseHHMM(st.startTime, '08:01');
+      const end = parseHHMM(st.endTime, '16:16');
+
+      if (cur < start) {
+        return {
+          canLog: false,
+          shortLabel: `Start ${st.startTime} Uhr`,
+          bannerText: `⏳ Startet automatisch um ${st.startTime} Uhr (in ${formatCountdown(start - cur)}).`,
+          bannerClass: 'bg-amber-50 border-b border-amber-200 text-amber-900 font-medium'
+        };
+      }
+      if (cur >= start && cur < end) {
+        return {
+          canLog: true,
+          shortLabel: 'Rennen läuft',
+          bannerText: `🟢 RENNEN LÄUFT • Restzeit bis ${st.endTime} Uhr: ${formatCountdown(end - cur)}`,
+          bannerClass: 'bg-emerald-50 border-b border-emerald-200 text-emerald-900 font-semibold'
+        };
+      }
+      return {
+        canLog: false,
+        shortLabel: 'Beendet',
+        bannerText: `🏁 Rennen beendet (Automatischer Stopp um ${st.endTime} Uhr).`,
+        bannerClass: 'bg-slate-200 border-b border-slate-300 text-slate-800 font-semibold'
+      };
+    }
+
+    // ---------------- TOKEN DETECTION ----------------
+    function detectInitialToken() {
+      const pathMatch = window.location.pathname.match(/^\/r\/([0-9a-fA-F]{20,32})/);
+      if (pathMatch && pathMatch[1]) {
+        const tok = pathMatch[1].toLowerCase();
+        localStorage.setItem('rl_my_runner_token', tok);
+        return tok;
+      }
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('t') && /^[0-9a-fA-F]{20,32}$/.test(params.get('t').trim())) {
+        const tok = params.get('t').trim().toLowerCase();
+        localStorage.setItem('rl_my_runner_token', tok);
+        return tok;
+      }
+      const saved = (localStorage.getItem('rl_my_runner_token') || '').toLowerCase();
+      return /^[0-9a-f]{20,32}$/.test(saved) ? saved : '';
+    }
+
+    function setConnOnline(online) {
+      const dot = document.getElementById('m-conn-dot');
+      dot.className = online
+        ? 'w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0'
+        : 'w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0';
+    }
+
+    // ---------------- QR-CODE LOGIN (CAMERA & PHOTO FALLBACK) ----------------
+    async function startLoginCamera() {
+      const errEl = document.getElementById('login-error');
+      errEl.classList.add('hidden');
+      try {
+        loginStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        const video = document.getElementById('login-video');
+        video.srcObject = loginStream;
+        await video.play();
+        document.getElementById('login-cam-box').classList.remove('hidden');
+        document.getElementById('btn-start-qr-login').classList.add('hidden');
+        loginScanLoop();
+      } catch (err) {
+        errEl.textContent = 'Kamera-Zugriff nicht möglich. Nutze bitte den Button darunter („Foto vom QR-Code aufnehmen“) oder scanne den QR-Code direkt mit deiner normalen Smartphone-Kamera.';
+        errEl.classList.remove('hidden');
+      }
+    }
+
+    function stopLoginCamera() {
+      if (loginRaf) {
+        cancelAnimationFrame(loginRaf);
+        loginRaf = null;
+      }
+      if (loginStream) {
+        loginStream.getTracks().forEach(t => t.stop());
+        loginStream = null;
+      }
+      const video = document.getElementById('login-video');
+      if (video) video.srcObject = null;
+      document.getElementById('login-cam-box').classList.add('hidden');
+      document.getElementById('btn-start-qr-login').classList.remove('hidden');
+    }
+
+    async function loginScanLoop(ts = 0) {
+      if (!loginStream) return;
+      if (ts - lastLoginFrameTs > 140) {
+        lastLoginFrameTs = ts;
+        const video = document.getElementById('login-video');
+        if (video && video.readyState >= 2) {
+          let rawQr = null;
+          if (loginBarcodeDetector) {
+            try {
+              const codes = await loginBarcodeDetector.detect(video);
+              if (codes && codes.length > 0) rawQr = codes[0].rawValue;
+            } catch (e) {
+              loginBarcodeDetector = null;
+            }
+          }
+          if (!rawQr && typeof jsQR === 'function') {
+            const canvas = document.getElementById('login-canvas');
+            const w = 400;
+            const h = Math.max(240, Math.round((video.videoHeight / Math.max(1, video.videoWidth)) * w));
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            ctx.drawImage(video, 0, 0, w, h);
+            const img = ctx.getImageData(0, 0, w, h);
+            const code = jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
+            if (code && code.data) rawQr = code.data;
+          }
+          if (rawQr) {
+            stopLoginCamera();
+            await authenticateWithQrPayload(rawQr);
+            return;
+          }
+        }
+      }
+      loginRaf = requestAnimationFrame(loginScanLoop);
+    }
+
+    async function scanQrFromImageFile(ev) {
+      const file = ev.target.files?.[0];
+      if (!file) return;
+      const errEl = document.getElementById('login-error');
+      errEl.classList.add('hidden');
+
+      try {
+        const bmp = await createImageBitmap(file);
+        const canvas = document.getElementById('login-canvas');
+        const maxDim = 900;
+        const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
+        const w = Math.max(1, Math.round(bmp.width * scale));
+        const h = Math.max(1, Math.round(bmp.height * scale));
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(bmp, 0, 0, w, h);
+
+        let rawQr = null;
+        if (loginBarcodeDetector) {
+          try {
+            const codes = await loginBarcodeDetector.detect(canvas);
+            if (codes && codes.length > 0) rawQr = codes[0].rawValue;
+          } catch (e) {}
+        }
+        if (!rawQr && typeof jsQR === 'function') {
+          const img = ctx.getImageData(0, 0, w, h);
+          const code = jsQR(img.data, w, h);
+          if (code && code.data) rawQr = code.data;
+        }
+
+        if (!rawQr) {
+          errEl.textContent = 'Auf dem Foto wurde kein lesbarer QR-Code erkannt. Bitte näher und scharf fotografieren.';
+          errEl.classList.remove('hidden');
+        } else {
+          await authenticateWithQrPayload(rawQr);
+        }
+      } catch (err) {
+        errEl.textContent = 'Bild konnte nicht ausgewertet werden.';
+        errEl.classList.remove('hidden');
+      }
+      ev.target.value = '';
+    }
+
+    async function authenticateWithQrPayload(rawQr) {
+      const errEl = document.getElementById('login-error');
+      errEl.classList.add('hidden');
+      try {
+        const res = await fetch('/api/runner/qr-login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qrData: rawQr })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          errEl.textContent = data.error || 'Ungültiger Läufer-QR-Code.';
+          errEl.classList.remove('hidden');
+          return;
+        }
+        myToken = data.token;
+        localStorage.setItem('rl_my_runner_token', myToken);
+        try {
+          window.history.replaceState({}, '', '/r/' + encodeURIComponent(myToken));
+        } catch (e) {}
+        await loadRunnerSession();
+      } catch (err) {
+        errEl.textContent = 'Verbindungsfehler zum Server.';
+        errEl.classList.remove('hidden');
+      }
+    }
+
+    function switchRunnerAccount() {
+      if (!confirm('Möchtest du dein Läufer-Profil auf diesem Smartphone abmelden?')) return;
+      stopLoginCamera();
+      if (sse) {
+        try { sse.close(); } catch (e) {}
+        sse = null;
+      }
+      myToken = '';
+      runnerData = null;
+      localStorage.removeItem('rl_my_runner_token');
+      try {
+        window.history.replaceState({}, '', '/mobil');
+      } catch (e) {}
+      showLoginScreen();
+    }
+
+    function showLoginScreen(errorMsg = '') {
+      stopLoginCamera();
+      document.getElementById('m-tabs').classList.add('hidden');
+      document.getElementById('screen-runner').classList.add('hidden');
+      document.getElementById('screen-board').classList.add('hidden');
+      document.getElementById('screen-login').classList.remove('hidden');
+      document.getElementById('m-banner').textContent = 'Scanne deinen persönlichen Läufer-QR-Code zum Einloggen.';
+      document.getElementById('m-banner').className = 'bg-slate-200 border-b border-slate-300 text-slate-700 px-4 py-2 text-center text-xs font-medium';
+      const errEl = document.getElementById('login-error');
+      if (errorMsg) {
+        errEl.textContent = errorMsg;
+        errEl.classList.remove('hidden');
+      } else {
+        errEl.classList.add('hidden');
+      }
+    }
+
+    async function loadRunnerSession() {
+      if (!myToken) {
+        showLoginScreen();
+        return;
+      }
+      try {
+        const res = await fetch('/api/runner/' + encodeURIComponent(myToken));
+        if (res.status === 404) {
+          localStorage.removeItem('rl_my_runner_token');
+          myToken = '';
+          showLoginScreen('Dieser QR-Code ist nicht mehr gültig. Bitte aktuellen Läufer-QR-Code scannen.');
+          return;
+        }
+        if (!res.ok) throw new Error('Load error');
+        const payload = await res.json();
+        setConnOnline(true);
+        applyPayload(payload);
+        connectRunnerStream();
+      } catch (err) {
+        setConnOnline(false);
+      }
+    }
+
+    function connectRunnerStream() {
+      if (!myToken) return;
+      if (sse) {
+        try { sse.close(); } catch (e) {}
+      }
+      sse = new EventSource('/api/runner/' + encodeURIComponent(myToken) + '/events');
+      sse.addEventListener('state', (ev) => {
+        setConnOnline(true);
+        try {
+          applyPayload(JSON.parse(ev.data));
+        } catch (e) {}
+      });
+      sse.addEventListener('revoked', () => {
+        localStorage.removeItem('rl_my_runner_token');
+        myToken = '';
+        showLoginScreen('Dein QR-Code wurde von der Rennleitung erneuert. Bitte neuen QR-Code scannen.');
+      });
+      sse.onopen = () => setConnOnline(true);
+      sse.onerror = () => setConnOnline(false);
+    }
+
+    function applyPayload(data) {
+      if (!data || !data.runner) return;
+      if (data.serverTime) {
+        serverOffsetMs = data.serverTime - Date.now();
+      }
+      runnerData = data;
+      renderMobileApp();
+    }
+
+    function toggleMyQrPass() {
+      const box = document.getElementById('my-qr-pass');
+      const chev = document.getElementById('my-qr-chevron');
+      const isHidden = box.classList.contains('hidden');
+      if (isHidden && myToken) {
+        const origin = window.location.origin;
+        document.getElementById('my-qr-img').src = `/api/qr/${encodeURIComponent(myToken)}?origin=${encodeURIComponent(origin)}`;
+        box.classList.remove('hidden');
+        chev.textContent = '▲';
+      } else {
+        box.classList.add('hidden');
+        chev.textContent = '▼';
+      }
+    }
+
+    // ---------------- UI RENDERING ----------------
+    function switchMobileTab(tab) {
+      mobileTab = tab;
+      renderMobileApp();
+    }
+
+    function renderMobileApp() {
+      if (!runnerData) return;
+      stopLoginCamera();
+      const { runner, myLaps, leaderboard, settings } = runnerData;
+
+      document.getElementById('screen-login').classList.add('hidden');
+      document.getElementById('m-tabs').classList.remove('hidden');
+
+      document.getElementById('tab-me').className = mobileTab === 'me'
+        ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white'
+        : 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:text-white';
+      document.getElementById('tab-board').className = mobileTab === 'board'
+        ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white'
+        : 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:text-white';
+
+      document.getElementById('screen-runner').classList.toggle('hidden', mobileTab !== 'me');
+      document.getElementById('screen-board').classList.toggle('hidden', mobileTab !== 'board');
+
+      const evName = settings.eventName || 'Rundenlauf Live-Tracker';
+      document.getElementById('m-event-title').textContent = evName;
+      document.title = `${runner.name} • ${evName}`;
+
+      const bibEl = document.getElementById('r-bib');
+      if (runner.bib) {
+        bibEl.textContent = '#' + runner.bib;
+        bibEl.classList.remove('hidden');
+      } else {
+        bibEl.classList.add('hidden');
+      }
+      document.getElementById('r-name').textContent = runner.name;
+      document.getElementById('r-cat').textContent = runner.category || '';
+      document.getElementById('r-rank').textContent = runner.rank ? `${runner.rank} / ${runner.totalRunners}` : '–';
+
+      const sorted = [...myLaps].sort((a, b) => a.timestamp - b.timestamp);
+      const count = sorted.length;
+      const lapKm = parseFloat(settings.lapDistanceKm) || 1.0;
+      const totalKm = (count * lapKm).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+      const startSec = parseHHMM(settings.startTime, '08:01');
+
+      let avgMs = null;
+      if (count > 0) {
+        const firstTs = sorted[0].timestamp;
+        const lastTs = sorted[count - 1].timestamp;
+        const firstSec = getBerlinSecSinceMidnight(firstTs);
+        const raceStartApproxTs = firstTs - ((firstSec - startSec) * 1000);
+        if (firstSec > startSec && (firstSec - startSec) < 12 * 3600) {
+          avgMs = (lastTs - raceStartApproxTs) / count;
+        } else if (count >= 2) {
+          avgMs = (lastTs - firstTs) / (count - 1);
+        }
+      }
+
+      document.getElementById('r-laps').textContent = String(count);
+      document.getElementById('r-km').textContent = `${totalKm} km`;
+      document.getElementById('r-avg').textContent = formatDuration(avgMs);
+      document.getElementById('r-last-info').textContent = count > 0
+        ? `Letzte: ${formatTimeBerlin(sorted[count - 1].timestamp)} Uhr`
+        : '';
+
+      const histEl = document.getElementById('r-lap-history');
+      if (count === 0) {
+        histEl.innerHTML = `<div class="text-xs text-slate-400 py-5 text-center">Noch keine Runde geloggt.</div>`;
+      } else {
+        const rows = sorted.map((lap, idx) => {
+          let splitMs = null;
+          if (idx > 0) {
+            splitMs = lap.timestamp - sorted[idx - 1].timestamp;
+          } else {
+            const firstSec = getBerlinSecSinceMidnight(lap.timestamp);
+            if (firstSec > startSec && (firstSec - startSec) < 12 * 3600) {
+              splitMs = (firstSec - startSec) * 1000;
+            }
+          }
+          const srcLabel = lap.source === 'mobile' ? '📱 Handy' : (lap.source === 'admin' ? '⚙ Admin' : '📷 VP-Scan');
+          return {
+            num: idx + 1,
+            time: formatTimeBerlin(lap.timestamp),
+            split: formatDuration(splitMs),
+            km: ((idx + 1) * lapKm).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 }),
+            srcLabel
+          };
+        }).reverse();
+
+        histEl.innerHTML = rows.map(item => `
+          <div class="flex items-center justify-between bg-slate-50 border border-slate-200/70 rounded-2xl px-3.5 py-2.5 text-xs">
+            <div class="flex items-center gap-2.5">
+              <span class="w-8 h-8 rounded-xl bg-emerald-600 text-white font-black flex items-center justify-center">
+                #${item.num}
+              </span>
+              <div>
+                <div class="font-mono font-bold text-slate-900">${item.time} Uhr</div>
+                <div class="text-[11px] text-slate-500">Rundenzeit: <span class="font-semibold text-slate-700">${item.split}</span></div>
+              </div>
+            </div>
+            <div class="text-right">
+              <div class="font-bold text-slate-700">${item.km} km</div>
+              <div class="text-[10px] text-slate-400">${item.srcLabel}</div>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      const boardBody = document.getElementById('m-board-body');
+      if (!leaderboard || leaderboard.length === 0) {
+        boardBody.innerHTML = `<tr><td colspan="4" class="py-6 text-center text-slate-400">Noch keine Teilnehmer.</td></tr>`;
+      } else {
+        boardBody.innerHTML = leaderboard.map(entry => {
+          const rowCls = entry.isMe ? 'bg-emerald-50 font-bold' : '';
+          return `
+            <tr class="${rowCls}">
+              <td class="py-2.5 px-3 font-bold text-slate-700">${entry.rank}.</td>
+              <td class="py-2.5 px-3">
+                <div class="font-bold text-slate-900">
+                  ${entry.bib ? `<span class="font-mono text-[11px] text-slate-500 mr-1">#${esc(entry.bib)}</span>` : ''}${esc(entry.name)}
+                  ${entry.isMe ? `<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-600 text-white">DU</span>` : ''}
+                </div>
+                ${entry.category ? `<div class="text-[11px] text-slate-400">${esc(entry.category)}</div>` : ''}
+              </td>
+              <td class="py-2.5 px-3 text-right font-black text-sm text-emerald-700">${entry.lapCount}</td>
+              <td class="py-2.5 px-3 text-right text-slate-600">${entry.distanceKm.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 })}</td>
+            </tr>
+          `;
+        }).join('');
+      }
+
+      updateClockAndButton();
+    }
+
+    function updateClockAndButton() {
+      const now = nowSynced();
+      document.getElementById('m-clock').textContent = formatTimeBerlin(now);
+
+      if (!runnerData) return;
+
+      const st = getRaceStatus(now);
+      const phaseEl = document.getElementById('m-phase-label');
+      phaseEl.textContent = st.shortLabel;
+      phaseEl.className = st.canLog ? 'text-emerald-400 font-semibold truncate' : 'text-amber-300 truncate';
+
+      const banner = document.getElementById('m-banner');
+      banner.textContent = st.bannerText;
+      banner.className = `${st.bannerClass} px-4 py-2 text-center text-xs`;
+
+      const btn = document.getElementById('btn-log-my-lap');
+      const icon = document.getElementById('btn-log-icon');
+      const main = document.getElementById('btn-log-main');
+      const sub = document.getElementById('btn-log-sub');
+
+      const sorted = [...(runnerData.myLaps || [])].sort((a, b) => a.timestamp - b.timestamp);
+      const lastTs = sorted.length > 0 ? sorted[sorted.length - 1].timestamp : 0;
+      const cooldownMs = Math.max(0, Number(runnerData.settings.cooldownSec || 15)) * 1000;
+      const inCooldown = lastTs && (now - lastTs < cooldownMs);
+      const remSec = inCooldown ? Math.ceil((cooldownMs - (now - lastTs)) / 1000) : 0;
+      const nextLapNum = sorted.length + 1;
+
+      if (isSubmittingLap) {
+        btn.disabled = true;
+        btn.className = 'tap-btn w-full min-h-[124px] rounded-2xl px-6 py-5 flex flex-col items-center justify-center gap-1.5 text-center shadow bg-emerald-700 text-white opacity-80 cursor-wait';
+        icon.textContent = '⏳';
+        main.textContent = 'Speichere Runde...';
+        sub.textContent = 'Bitte kurz warten';
+      } else if (!st.canLog) {
+        btn.disabled = true;
+        btn.className = 'tap-btn w-full min-h-[124px] rounded-2xl px-6 py-5 flex flex-col items-center justify-center gap-1.5 text-center bg-slate-100 border-2 border-slate-200 text-slate-400 cursor-not-allowed';
+        icon.textContent = '🔒';
+        main.textContent = 'Runden-Logging gesperrt';
+        sub.textContent = st.shortLabel;
+      } else if (inCooldown) {
+        btn.disabled = true;
+        btn.className = 'tap-btn w-full min-h-[124px] rounded-2xl px-6 py-5 flex flex-col items-center justify-center gap-1.5 text-center bg-emerald-50 border-2 border-emerald-300 text-emerald-800 cursor-not-allowed';
+        icon.textContent = '✅';
+        main.textContent = `Runde #${sorted.length} gebucht!`;
+        sub.textContent = `Doppel-Buchungsschutz aktiv (${remSec} Sek.)`;
+      } else {
+        btn.disabled = false;
+        btn.className = 'tap-btn w-full min-h-[124px] rounded-2xl px-6 py-5 flex flex-col items-center justify-center gap-1.5 text-center shadow-lg bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white cursor-pointer';
+        icon.textContent = '➕';
+        main.textContent = `RUNDE #${nextLapNum} LOGGEN`;
+        sub.textContent = `Nur für ${runnerData.runner.name}`;
+      }
+    }
+
+    async function logMyLap() {
+      if (!myToken || isSubmittingLap) return;
+      isSubmittingLap = true;
+      updateClockAndButton();
+
+      try {
+        const res = await fetch('/api/runner/' + encodeURIComponent(myToken) + '/laps', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' }
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.error || 'Runde konnte nicht gespeichert werden.');
+        } else {
+          if (navigator.vibrate) {
+            try { navigator.vibrate(80); } catch (e) {}
+          }
+          showToast(`Runde #${data.lapNumber} gespeichert!`, `Gebucht um ${formatTimeBerlin(data.lap.timestamp)} Uhr`);
+          await loadRunnerSession();
+        }
+      } catch (err) {
+        alert('Netzwerkfehler – bitte Verbindung prüfen.');
+      } finally {
+        isSubmittingLap = false;
+        updateClockAndButton();
+      }
+    }
+
+    function showToast(title, sub) {
+      const el = document.getElementById('m-toast');
+      document.getElementById('m-toast-title').textContent = title;
+      document.getElementById('m-toast-sub').textContent = sub;
+      el.classList.remove('hidden');
+      if (toastTimeout) clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => el.classList.add('hidden'), 2600);
+    }
+
+    // ---------------- INIT ----------------
+    myToken = detectInitialToken();
+    loadRunnerSession();
+    setInterval(updateClockAndButton, 1000);
+    setInterval(() => {
+      if (myToken) loadRunnerSession();
+    }, 15000);
+  </script>
+</body>
+</html>
